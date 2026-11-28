@@ -128,8 +128,8 @@ services:
     command: []
 
   # Google Workspace master tests: docker compose --profile test run --rm google-workspace-master-tests
-  # Plain Python, no Airflow. SOLNEXUS_TEST_DATABASE_URL enables the Postgres-backed tests; they share the
-  # throwaway solnexus_ingest_test database with the Airflow tests (data-platform/README.md).
+  # Plain Python, no Airflow: ruff, then unit tests (offline) and integration tests (Postgres). SOLNEXUS_TEST_DATABASE_URL
+  # enables the integration tests; they share the throwaway solnexus_ingest_test database with the Airflow tests.
   google-workspace-master-tests:
     profiles: ["test"]
     image: python:3.12-slim
@@ -144,7 +144,11 @@ services:
     entrypoint:
       - bash
       - -c
-      - pip install --quiet -r requirements-dev.txt && python -m pytest -p no:cacheprovider "$$@"
+      - >-
+        pip install --quiet -r requirements-dev.txt
+        && ruff check --no-cache .
+        && ruff format --no-cache --check .
+        && python -m pytest -p no:cacheprovider "$$@"
       - "--"
     command: []
 
