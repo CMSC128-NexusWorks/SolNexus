@@ -7,8 +7,8 @@ import pytest
 from services.checkpoints import Checkpoint, load_checkpoint
 from services.gmail_parsing import parse_gmail_message
 from services.message_store import store_page
-from tests.unit.conftest import STAFF_USER_ID
-from tests.unit.gmail_messages import api_message, inbound, outbound, rfc822
+from tests.gmail_messages import api_message, inbound, outbound, rfc822
+from tests.integration.conftest import STAFF_USER_ID
 
 RUN = "test-run"
 

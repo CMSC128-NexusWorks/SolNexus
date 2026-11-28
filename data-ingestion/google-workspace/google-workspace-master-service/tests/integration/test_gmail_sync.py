@@ -8,7 +8,7 @@ from services.checkpoints import load_checkpoint
 from services.gmail_client import HistoryExpired
 from services.gmail_sync import SyncSettings, sync_mailbox
 from services.google_api import GoogleRetriesExhausted
-from tests.unit.gmail_messages import api_message, inbound, outbound, rfc822
+from tests.gmail_messages import api_message, inbound, outbound, rfc822
 
 RUN = "test-run"
 

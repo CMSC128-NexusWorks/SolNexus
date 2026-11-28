@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 from services.gmail_parsing import parse_gmail_message, should_ingest
-from tests.unit.gmail_messages import LEAD, MAILBOX, api_message, inbound, outbound, rfc822
+from tests.gmail_messages import LEAD, MAILBOX, api_message, inbound, outbound, rfc822
 
 
 def test_inbound_message_uses_sender_as_participant():
