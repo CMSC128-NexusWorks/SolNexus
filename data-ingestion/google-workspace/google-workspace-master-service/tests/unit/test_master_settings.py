@@ -1,0 +1,156 @@
+"""Master startup settings: every problem at once, ASCII-only, secrets never shown, strict outside local/ci/dev."""
+
+from __future__ import annotations
+
+import io
+import json
+
+import pytest
+
+from master_settings import (
+    GOOGLE_GMAIL_API_ROOT,
+    collect_settings_or_problems,
+    format_startup_report,
+    load_master_settings_or_exit,
+)
+
+SECRET_TOKEN = "s3cr3t-token-value-0123456789-abcdefgh"
+DATABASE_URL = "postgresql://solnexus:db-password-xyz@postgres:5432/solnexus"
+
+
+@pytest.fixture
+def token_file(tmp_path):
+    path = tmp_path / "google-token.json"
+    path.write_text(json.dumps({"client_id": "id", "client_secret": "secret", "refresh_token": "refresh"}))
+    return path
+
+
+def environment(token_file, **overrides) -> dict[str, str]:
+    base = {
+        "MASTER_ENVIRONMENT": "local",
+        "DATABASE_URL": DATABASE_URL,
+        "MASTER_API_TOKEN": SECRET_TOKEN,
+        "GOOGLE_TOKEN_FILE": str(token_file),
+    }
+    return {**base, **overrides}
+
+
+def variables(problems) -> set[str]:
+    return {problem.variable for problem in problems}
+
+
+def test_minimal_local_settings_are_valid_and_default_to_real_google(token_file):
+    settings, problems = collect_settings_or_problems(environment(token_file))
+
+    assert problems == []
+    assert settings.gmail_api_root == GOOGLE_GMAIL_API_ROOT and settings.token_uri.startswith("https://oauth2.")
+    assert not settings.is_production_like
+
+
+def test_secrets_never_appear_in_the_settings_repr(token_file):
+    settings, _ = collect_settings_or_problems(environment(token_file))
+
+    assert SECRET_TOKEN not in repr(settings) and "db-password-xyz" not in repr(settings)
+
+
+def test_every_problem_is_reported_at_once(token_file, tmp_path):
+    _, problems = collect_settings_or_problems(
+        {
+            "MASTER_ENVIRONMENT": "production",
+            "DATABASE_URL": "mysql://nope",
+            "GOOGLE_TOKEN_FILE": str(tmp_path / "missing.json"),
+            "MASTER_DB_POOL_SIZE": "0",
+        }
+    )
+
+    assert variables(problems) >= {
+        "MASTER_ENVIRONMENT",
+        "DATABASE_URL",
+        "MASTER_API_TOKEN",
+        "GOOGLE_TOKEN_FILE",
+        "MASTER_DB_POOL_SIZE",
+    }
+
+
+def test_report_is_ascii_grouped_with_a_fix_each_and_hides_secrets(token_file):
+    _, problems = collect_settings_or_problems(
+        environment(token_file, MASTER_ENVIRONMENT="prod", MASTER_API_TOKEN="change-me", DATABASE_URL="nope:pässword")
+    )
+
+    report = format_startup_report(problems)
+
+    assert report.isascii() and "Nothing was started" in report
+    assert "change-me" not in report and "pässword" not in report and "nope" not in report
+    assert report.count("    fix: ") == len(problems)
+
+
+@pytest.mark.parametrize("token", ["short", "change-me-0123456789-0123456789-0123456789", "x" * 31])
+def test_weak_or_placeholder_tokens_are_refused_outside_local_ci_dev(token_file, token):
+    _, problems = collect_settings_or_problems(
+        environment(token_file, MASTER_ENVIRONMENT="prod", MASTER_API_TOKEN=token)
+    )
+
+    assert variables(problems) == {"MASTER_API_TOKEN"}
+
+
+def test_short_tokens_are_accepted_locally_but_a_token_is_always_required(token_file):
+    local, local_problems = collect_settings_or_problems(environment(token_file, MASTER_API_TOKEN="dev"))
+    _, missing = collect_settings_or_problems(environment(token_file, MASTER_API_TOKEN=""))
+
+    assert local_problems == [] and local.api_token == "dev"
+    assert variables(missing) == {"MASTER_API_TOKEN"}
+
+
+def test_local_may_point_at_the_mock_google_server(token_file):
+    settings, problems = collect_settings_or_problems(
+        environment(
+            token_file,
+            GOOGLE_GMAIL_API_ROOT="http://google-workspace-mock:8090/gmail/v1/users/me/",
+            GOOGLE_TOKEN_URI="http://google-workspace-mock:8090/token",
+        )
+    )
+
+    assert problems == []
+    assert settings.gmail_api_root == "http://google-workspace-mock:8090/gmail/v1/users/me"  # trailing / dropped
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://google-workspace-mock:8090/token",  # the mock
+        "http://oauth2.googleapis.com/token",  # Google, but not https
+        "https://oauth2.googleapis.com.attacker.example.test/token",  # look-alike host
+    ],
+)
+def test_production_refuses_any_token_endpoint_but_googles_over_https(token_file, address):
+    token = "a-long-random-production-token-0123456789"
+    _, problems = collect_settings_or_problems(
+        environment(token_file, MASTER_ENVIRONMENT="prod", MASTER_API_TOKEN=token, GOOGLE_TOKEN_URI=address)
+    )
+
+    assert variables(problems) == {"GOOGLE_TOKEN_URI"}
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("not json", "cannot be read as JSON (JSONDecodeError)"),
+        (json.dumps({"client_id": "id"}), "missing field(s): client_secret, refresh_token"),
+    ],
+)
+def test_token_file_must_be_an_authorized_user_file(tmp_path, content, expected):
+    path = tmp_path / "token.json"
+    path.write_text(content)
+
+    _, problems = collect_settings_or_problems(environment(path))
+
+    assert [p.problem for p in problems if p.variable == "GOOGLE_TOKEN_FILE"] == [expected]
+
+
+def test_invalid_settings_print_the_report_and_exit_1(tmp_path):
+    stderr = io.StringIO()
+
+    with pytest.raises(SystemExit) as exit_info:
+        load_master_settings_or_exit({"GOOGLE_TOKEN_FILE": str(tmp_path / "missing.json")}, stderr=stderr)
+
+    assert exit_info.value.code == 1 and "configuration is invalid" in stderr.getvalue()

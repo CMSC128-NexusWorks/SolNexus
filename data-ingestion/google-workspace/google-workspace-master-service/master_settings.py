@@ -1,0 +1,248 @@
+"""Startup configuration for the Google Workspace master, validated before it accepts any request.
+
+Settings come from environment variables only. Validation collects every problem at once (not just the first),
+groups them by variable with a fix for each, prints an ASCII-only report and exits with status 1, so a
+misconfigured deploy fails at boot with one readable message instead of failing later on a real mailbox.
+
+Two rules are deliberately strict outside local, ci and dev ("fail closed"):
+- Google's addresses must be https URLs on googleapis.com, so a production master can never be pointed at the
+  mock Google server (or anywhere else) by a stray variable. Locally they may point at the mock over http.
+- The API token Airflow presents must be at least 32 characters and not a placeholder from .env.example.
+
+Secret values (the API token, the database password) are never echoed in the report.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TextIO
+from urllib.parse import urlsplit
+
+# Where relaxed rules apply: running against the mock, plain http, placeholder tokens.
+NON_PRODUCTION_ENVIRONMENTS = ("local", "ci", "dev")
+ALLOWED_ENVIRONMENTS = (*NON_PRODUCTION_ENVIRONMENTS, "stage", "prod")
+ALLOWED_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+# Google's real addresses, the defaults. Local runs and contract tests point them at the mock instead.
+GOOGLE_GMAIL_API_ROOT = "https://gmail.googleapis.com/gmail/v1/users/me"
+GOOGLE_CALENDAR_API_ROOT = "https://www.googleapis.com/calendar/v3"
+GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+# Outside local/ci/dev every Google address must be on this domain.
+GOOGLE_API_DOMAIN = "googleapis.com"
+
+MINIMUM_API_TOKEN_LENGTH = 32
+# Values that only ever mean "fill me in". Refused outside local/ci/dev even if long enough.
+PLACEHOLDER_TOKEN_MARKERS = ("change-me", "changeme", "placeholder", "replace-me", "example", "not-a-real")
+# Fields an authorized-user token file (the SNX-21 consent flow's output) must contain.
+REQUIRED_TOKEN_FILE_KEYS = ("client_id", "client_secret", "refresh_token")
+
+
+@dataclass(frozen=True)
+class StartupProblem:
+    """One thing that stops the master from starting: the variable, what is wrong, and how to fix it."""
+
+    variable: str
+    problem: str
+    fix: str
+
+
+@dataclass(frozen=True)
+class MasterSettings:
+    """Validated settings. Only built by collect_settings_or_problems, so every instance is known-good."""
+
+    environment: str
+    log_level: str
+    # PostgreSQL URL for the bronze/app schemas the master writes (tables are owned by the API's migrations).
+    # repr=False: it contains the database password and must never end up in a log line or traceback.
+    database_url: str = field(repr=False)
+    # Bearer token Airflow presents to the scan API. repr=False for the same reason.
+    api_token: str = field(repr=False)
+    # The authorized-user OAuth token file for the connected Google account (mounted read-only).
+    google_token_file: Path
+    gmail_api_root: str = GOOGLE_GMAIL_API_ROOT
+    calendar_api_root: str = GOOGLE_CALENDAR_API_ROOT
+    token_uri: str = GOOGLE_TOKEN_URI
+    # Most database connections the master holds at once (scans plus API reads).
+    database_pool_size: int = 5
+
+    @property
+    def is_production_like(self) -> bool:
+        return self.environment not in NON_PRODUCTION_ENVIRONMENTS
+
+
+def collect_settings_or_problems(environ: Mapping[str, str]) -> tuple[MasterSettings | None, list[StartupProblem]]:
+    """Read and check every setting. Returns (settings, []) when valid, or (None, every problem found).
+
+    Takes the environment as a plain mapping, not os.environ, so unit tests can pass a dict.
+    """
+    problems: list[StartupProblem] = []
+
+    environment = environ.get("MASTER_ENVIRONMENT", "local").strip().lower()
+    if environment not in ALLOWED_ENVIRONMENTS:
+        problems.append(
+            StartupProblem(
+                "MASTER_ENVIRONMENT",
+                f"got {ascii(environment)}; must be one of: {', '.join(ALLOWED_ENVIRONMENTS)}",
+                "set MASTER_ENVIRONMENT to the environment this master runs in.",
+            )
+        )
+    # Until the environment is known to be valid, apply the strict rules: failing closed is the safe default.
+    production_like = environment not in NON_PRODUCTION_ENVIRONMENTS
+
+    log_level = environ.get("MASTER_LOG_LEVEL", "INFO").strip().upper()
+    if log_level not in ALLOWED_LOG_LEVELS:
+        problems.append(
+            StartupProblem(
+                "MASTER_LOG_LEVEL",
+                f"got {ascii(log_level)}; must be one of: {', '.join(ALLOWED_LOG_LEVELS)}",
+                "set MASTER_LOG_LEVEL=INFO, or leave it unset.",
+            )
+        )
+
+    database_url = environ.get("DATABASE_URL", "").strip()
+    if urlsplit(database_url).scheme not in ("postgresql", "postgres"):
+        problems.append(
+            StartupProblem(
+                "DATABASE_URL",
+                "missing, or not a postgresql:// URL (value not shown: it contains a password)",
+                "set DATABASE_URL=postgresql://user:password@host:5432/database for the SolNexus database.",
+            )
+        )
+
+    api_token = environ.get("MASTER_API_TOKEN", "").strip()
+    problems += problems_with_api_token(api_token, production_like)
+
+    google_token_file = Path(environ.get("GOOGLE_TOKEN_FILE", "").strip() or "/run/secrets/google-token.json")
+    problems += problems_with_token_file(google_token_file)
+
+    gmail_api_root = environ.get("GOOGLE_GMAIL_API_ROOT", GOOGLE_GMAIL_API_ROOT).strip().rstrip("/")
+    calendar_api_root = environ.get("GOOGLE_CALENDAR_API_ROOT", GOOGLE_CALENDAR_API_ROOT).strip().rstrip("/")
+    token_uri = environ.get("GOOGLE_TOKEN_URI", GOOGLE_TOKEN_URI).strip()
+    for variable, address in (
+        ("GOOGLE_GMAIL_API_ROOT", gmail_api_root),
+        ("GOOGLE_CALENDAR_API_ROOT", calendar_api_root),
+        ("GOOGLE_TOKEN_URI", token_uri),
+    ):
+        problems += problems_with_google_address(variable, address, production_like)
+
+    database_pool_size = read_int_in_range(environ, "MASTER_DB_POOL_SIZE", 5, 1, 50, problems)
+
+    if problems:
+        return None, problems
+    return (
+        MasterSettings(
+            environment=environment,
+            log_level=log_level,
+            database_url=database_url,
+            api_token=api_token,
+            google_token_file=google_token_file,
+            gmail_api_root=gmail_api_root,
+            calendar_api_root=calendar_api_root,
+            token_uri=token_uri,
+            database_pool_size=database_pool_size,
+        ),
+        [],
+    )
+
+
+def problems_with_api_token(token: str, production_like: bool) -> list[StartupProblem]:
+    """The bearer token Airflow presents. Required everywhere; long and non-placeholder outside local/ci/dev."""
+    fix = "set MASTER_API_TOKEN to a long random value (e.g. `openssl rand -hex 32`), the same one Airflow uses."
+    if not token:
+        return [StartupProblem("MASTER_API_TOKEN", "missing", fix)]
+    if production_like:
+        if len(token) < MINIMUM_API_TOKEN_LENGTH:
+            return [StartupProblem("MASTER_API_TOKEN", f"shorter than {MINIMUM_API_TOKEN_LENGTH} characters", fix)]
+        if any(marker in token.lower() for marker in PLACEHOLDER_TOKEN_MARKERS):
+            return [StartupProblem("MASTER_API_TOKEN", "is a placeholder value (not shown)", fix)]
+    return []
+
+
+def problems_with_token_file(path: Path) -> list[StartupProblem]:
+    """The OAuth token file must exist and look like an authorized-user file. Its contents are never shown."""
+    fix = (
+        "mount the authorized-user token file from the consent flow (api/spikes/README.md) and set "
+        "GOOGLE_TOKEN_FILE to its path inside the container."
+    )
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return [StartupProblem("GOOGLE_TOKEN_FILE", f"no file at {ascii(str(path))}", fix)]
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return [StartupProblem("GOOGLE_TOKEN_FILE", f"cannot be read as JSON ({type(exc).__name__})", fix)]
+    missing = [key for key in REQUIRED_TOKEN_FILE_KEYS if not (isinstance(data, dict) and data.get(key))]
+    if missing:
+        return [StartupProblem("GOOGLE_TOKEN_FILE", f"missing field(s): {', '.join(missing)}", fix)]
+    return []
+
+
+def problems_with_google_address(variable: str, address: str, production_like: bool) -> list[StartupProblem]:
+    """A Google address: any http(s) URL locally (e.g. the mock); https on googleapis.com everywhere else."""
+    parts = urlsplit(address)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return [
+            StartupProblem(variable, f"got {ascii(address)}; not an http(s) URL", f"unset {variable} to use Google's.")
+        ]
+    if production_like:
+        host = parts.hostname
+        on_google = host == GOOGLE_API_DOMAIN or host.endswith("." + GOOGLE_API_DOMAIN)
+        if parts.scheme != "https" or not on_google:
+            return [
+                StartupProblem(
+                    variable,
+                    f"got {ascii(address)}; outside local/ci/dev it must be an https URL on {GOOGLE_API_DOMAIN}",
+                    f"unset {variable} to use Google's. Only local, ci and dev may point at the mock Google server.",
+                )
+            ]
+    return []
+
+
+def read_int_in_range(
+    environ: Mapping[str, str], variable: str, default: int, lowest: int, highest: int, problems: list[StartupProblem]
+) -> int:
+    """An integer setting within bounds; a bad value is recorded (validation goes on) and the default returned."""
+    raw = environ.get(variable, str(default)).strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        value = None
+    if value is None or not lowest <= value <= highest:
+        problems.append(
+            StartupProblem(
+                variable,
+                f"got {ascii(raw)}; must be a whole number from {lowest} to {highest}",
+                f"set {variable} within range, or leave it unset for {default}.",
+            )
+        )
+        return default
+    return value
+
+
+def format_startup_report(problems: list[StartupProblem]) -> str:
+    """The ASCII-only startup error report, grouped by variable, with a fix under each problem."""
+    lines = [
+        f"Google Workspace master: configuration is invalid ({len(problems)} problem(s)). Nothing was started.",
+        "",
+    ]
+    by_variable: dict[str, list[StartupProblem]] = {}
+    for problem in problems:
+        by_variable.setdefault(problem.variable, []).append(problem)
+    for variable, variable_problems in by_variable.items():
+        lines.append(variable)
+        for problem in variable_problems:
+            lines.append(f"  - {problem.problem}")
+            lines.append(f"    fix: {problem.fix}")
+    return "\n".join(lines) + "\n"
+
+
+def load_master_settings_or_exit(environ: Mapping[str, str], stderr: TextIO = sys.stderr) -> MasterSettings:
+    """Settings for startup: valid settings, or the full report on stderr and exit status 1 (before the port opens)."""
+    settings, problems = collect_settings_or_problems(environ)
+    if settings is None:
+        stderr.write(format_startup_report(problems))
+        sys.exit(1)
+    return settings
