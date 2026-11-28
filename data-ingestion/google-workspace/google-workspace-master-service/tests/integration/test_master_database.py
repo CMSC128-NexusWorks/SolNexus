@@ -1,0 +1,48 @@
+"""The master's connection pool against a real PostgreSQL (integration: needs SOLNEXUS_TEST_DATABASE_URL)."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from master_database import DatabaseUnavailable, MasterDatabase
+
+
+@pytest.fixture
+def database_url() -> str:
+    url = os.environ.get("SOLNEXUS_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("SOLNEXUS_TEST_DATABASE_URL not set; skipping Postgres-backed test")
+    return url
+
+
+def test_reachable_database_passes_the_readiness_check(database_url):
+    database = MasterDatabase(database_url, pool_size=2)
+    try:
+        database.check_reachable()
+    finally:
+        database.close()
+
+
+def test_unreachable_database_is_reported_without_crashing():
+    # Port 1 on localhost: nothing listens there, so the connection is refused quickly.
+    database = MasterDatabase("postgresql://nobody:secret@127.0.0.1:1/none", pool_size=1)
+
+    with pytest.raises(DatabaseUnavailable) as exc_info:
+        database.check_reachable()
+
+    assert "secret" not in str(exc_info.value)  # the URL (and its password) never reaches the error
+
+
+def test_a_borrowed_connections_open_transaction_is_rolled_back_on_return(database_url):
+    database = MasterDatabase(database_url, pool_size=1)
+    try:
+        with database.connection() as conn, conn.cursor() as cur:
+            cur.execute("CREATE TEMP TABLE pool_probe (x int)")  # not committed
+
+        with database.connection() as conn, conn.cursor() as cur:  # pool_size=1: the same connection again
+            cur.execute("SELECT to_regclass('pg_temp.pool_probe')")
+            assert cur.fetchone()[0] is None  # rolled back, so the next caller starts clean
+    finally:
+        database.close()
