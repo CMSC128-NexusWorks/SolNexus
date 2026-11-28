@@ -152,6 +152,35 @@ services:
       - "--"
     command: []
 
+  # Google Workspace master (SNX-70): the service that reads Gmail and Calendar and writes bronze. Opt-in until
+  # Airflow calls it (SNX-70 step 7):  docker compose --profile master up -d google-workspace-master
+  # Liveness: http://127.0.0.1:18100/api/health   Readiness (database + token file): /api/health/ready
+  google-workspace-master:
+    profiles: ["master"]
+    build:
+      context: ./data-ingestion/google-workspace/google-workspace-master-service
+    environment:
+      MASTER_ENVIRONMENT: local
+      MASTER_LOG_LEVEL: ${MASTER_LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # Validated at startup: a missing token stops the container with a report instead of starting unprotected.
+      MASTER_API_TOKEN: ${GOOGLE_WORKSPACE_MASTER_API_TOKEN:-}
+      # The consent flow's authorized-user file, from the git-ignored .secrets/ mounted read-only below.
+      GOOGLE_TOKEN_FILE: /run/solnexus-secrets/gmail-token.json
+      # Google's addresses by default. To run against the mock instead, set both to the mock's, e.g.
+      # http://google-workspace-mock:8090/gmail/v1/users/me and http://google-workspace-mock:8090/token.
+      GOOGLE_GMAIL_API_ROOT: ${GOOGLE_GMAIL_API_ROOT:-https://gmail.googleapis.com/gmail/v1/users/me}
+      GOOGLE_TOKEN_URI: ${GOOGLE_TOKEN_URI:-https://oauth2.googleapis.com/token}
+    volumes:
+      - ./.secrets:/run/solnexus-secrets:ro
+    # The OAuth files in .secrets/ are owner-only; run as their owner (the same setting Airflow uses).
+    user: "${AIRFLOW_UID:-50000}:0"
+    ports:
+      - "127.0.0.1:18100:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   # Mock Google (SNX-69): fake Gmail and Calendar APIs with synthetic data, so the pipeline runs with no Google
   # account. Opt-in profile, so `docker compose up` behaves as before:
   #   docker compose --profile mock up -d google-workspace-mock   ->  http://127.0.0.1:18090/_mock/health
