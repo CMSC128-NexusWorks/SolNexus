@@ -1,6 +1,6 @@
 """Unit tests for Gmail message parsing: direction, participant identity, times and payload."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -62,7 +62,7 @@ def test_copying_our_own_mailbox_does_not_make_the_participant_ambiguous():
 def test_event_time_comes_from_internal_date_in_utc():
     envelope = parse_gmail_message(inbound(), MAILBOX)
 
-    assert envelope.source_event_at == datetime(2026, 10, 25, 2, 0, tzinfo=timezone.utc)
+    assert envelope.source_event_at == datetime(2026, 10, 25, 2, 0, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("internal_date", [None, "not-a-number"])

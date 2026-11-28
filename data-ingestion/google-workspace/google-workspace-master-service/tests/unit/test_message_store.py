@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from services.gmail_parsing import parse_gmail_message
 from services.checkpoints import Checkpoint, load_checkpoint
+from services.gmail_parsing import parse_gmail_message
 from services.message_store import store_page
 from tests.unit.conftest import STAFF_USER_ID
 from tests.unit.gmail_messages import api_message, inbound, outbound, rfc822
@@ -45,7 +45,8 @@ def open_inquiries(db, parties):
 def add_clinic(db, email):
     return one(
         db,
-        "INSERT INTO app.clinics (clinic_name, email, origin) VALUES ('Test Clinic', %s, 'manual') RETURNING clinic_id::text",
+        "INSERT INTO app.clinics (clinic_name, email, origin)"
+        " VALUES ('Test Clinic', %s, 'manual') RETURNING clinic_id::text",
         (email,),
     )[0]
 
@@ -119,7 +120,9 @@ def test_first_contact_opens_one_unknown_name_inquiry_and_stays_unlinked(db, par
 
 
 def test_outbound_first_message_does_not_open_inquiry(db, parties):
-    store_page(db, [parse_gmail_message(outbound("m1", to=parties.lead, mailbox=parties.mailbox), parties.mailbox)], RUN)
+    store_page(
+        db, [parse_gmail_message(outbound("m1", to=parties.lead, mailbox=parties.mailbox), parties.mailbox)], RUN
+    )
 
     assert open_inquiries(db, parties) == 0
     assert message_state(db, parties, "m1") == ("needs_review", "no_match", None)
@@ -128,7 +131,9 @@ def test_outbound_first_message_does_not_open_inquiry(db, parties):
 def test_known_clinic_email_goes_to_review_without_inquiry(db, parties):
     add_clinic(db, parties.lead.upper())  # stored with different case on purpose
 
-    store_page(db, [parse_gmail_message(inbound("m1", sender=parties.lead, mailbox=parties.mailbox), parties.mailbox)], RUN)
+    store_page(
+        db, [parse_gmail_message(inbound("m1", sender=parties.lead, mailbox=parties.mailbox), parties.mailbox)], RUN
+    )
 
     assert message_state(db, parties, "m1") == ("needs_review", "unconfirmed_source_identity", None)
     assert open_inquiries(db, parties) == 0
@@ -138,7 +143,11 @@ def test_confirmed_mapping_links_and_audits_with_run_id(db, parties):
     clinic_id = add_clinic(db, None)
     confirm_mapping(db, parties, clinic_id)
 
-    store_page(db, [parse_gmail_message(inbound("m1", sender=parties.lead, mailbox=parties.mailbox), parties.mailbox)], "run-42")
+    store_page(
+        db,
+        [parse_gmail_message(inbound("m1", sender=parties.lead, mailbox=parties.mailbox), parties.mailbox)],
+        "run-42",
+    )
 
     assert message_state(db, parties, "m1") == ("linked", None, clinic_id)
     event = one(

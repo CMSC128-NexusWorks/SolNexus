@@ -17,7 +17,6 @@ from services.google_api import (
     authorized_session,
 )
 
-
 ROOT = "https://api.example.test/v1"
 
 
@@ -58,11 +57,13 @@ def client(*outcomes, max_retries: int = 5):
 
 @pytest.mark.parametrize(
     "failure",
-    [error(429, "rateLimitExceeded"), error(403, "userRateLimitExceeded"), error(503, "backendError"),
-     requests.ConnectionError("reset")],
+    [
+        error(429, "rateLimitExceeded"),
+        error(403, "userRateLimitExceeded"),
+        error(503, "backendError"),
+        requests.ConnectionError("reset"),
+    ],
 )
-
-
 def test_transient_failures_are_retried_then_succeed(failure):
     api, session, sleeps = client(failure, response(200, {"emailAddress": "x", "historyId": "1"}))
 
@@ -99,8 +100,6 @@ def test_backoff_grows_and_is_capped():
 
 
 @pytest.mark.parametrize("failure", [error(403, "domainPolicy"), error(400, "invalidArgument")])
-
-
 def test_policy_and_request_errors_fail_fast(failure):
     api, session, sleeps = client(failure)
 
@@ -117,8 +116,6 @@ def test_temporary_token_endpoint_failure_is_retried():
 
 
 @pytest.mark.parametrize("reason", ["dailyLimitExceeded", "quotaExceeded"])
-
-
 def test_used_up_daily_quota_is_not_an_operator_problem_or_a_quick_retry(reason):
     api, _, sleeps = client(error(403, reason))
 
@@ -128,8 +125,6 @@ def test_used_up_daily_quota_is_not_an_operator_problem_or_a_quick_retry(reason)
 
 
 @pytest.mark.parametrize("failure", [RefreshError("invalid_grant"), error(401, "authError")])
-
-
 def test_expired_or_revoked_consent_needs_reauthorization(failure):
     api, _, sleeps = client(failure)
 

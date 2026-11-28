@@ -13,6 +13,7 @@ from typing import Any
 import requests
 
 from services.google_api import (
+    DEFAULT_RETRY_POLICY,
     GOOGLE_TOKEN_URI,
     GoogleApi,
     GoogleApiError,
@@ -37,7 +38,7 @@ class GmailClient:
     def __init__(
         self,
         session: requests.Session,
-        retry_policy: RetryPolicy = RetryPolicy(),
+        retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
         sleep: Callable[[float], None] = time.sleep,
         api_root: str = API_ROOT,
     ) -> None:

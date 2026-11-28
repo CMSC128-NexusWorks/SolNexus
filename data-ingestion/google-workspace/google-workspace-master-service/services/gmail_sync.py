@@ -28,7 +28,7 @@ from dataclasses import dataclass
 
 from psycopg2.extensions import connection as Connection
 
-from services.message_envelope import MessageEnvelope, QuarantinedMessage
+from services.checkpoints import Checkpoint, load_checkpoint
 from services.gmail_client import GmailClient, HistoryExpired
 from services.gmail_parsing import (
     SOURCE_CHANNEL,
@@ -37,7 +37,7 @@ from services.gmail_parsing import (
     parse_gmail_message,
     should_ingest,
 )
-from services.checkpoints import Checkpoint, load_checkpoint
+from services.message_envelope import MessageEnvelope, QuarantinedMessage
 from services.message_store import store_page, stored_message_ids
 
 log = logging.getLogger(__name__)
@@ -72,8 +72,14 @@ def sync_mailbox(
             return _run(client, conn, account, itertools.chain([first], pages), job_run_id, mode="incremental")
         except HistoryExpired:
             log.warning("Stored Gmail historyId expired; running a full resync")
-            return _run(client, conn, account, _full_pages(client, profile["historyId"], settings), job_run_id,
-                        mode="full_resync")
+            return _run(
+                client,
+                conn,
+                account,
+                _full_pages(client, profile["historyId"], settings),
+                job_run_id,
+                mode="full_resync",
+            )
 
     return _run(client, conn, account, _full_pages(client, profile["historyId"], settings), job_run_id, mode="full")
 

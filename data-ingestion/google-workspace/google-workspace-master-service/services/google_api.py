@@ -82,9 +82,12 @@ class RetryPolicy:
         return max(backoff, retry_after or 0.0)
 
 
-def authorized_session(
-    token_path: str, scopes: Sequence[str], token_uri: str = GOOGLE_TOKEN_URI
-) -> AuthorizedSession:
+# The retry policy clients use unless given another. A module-level instance rather than a call in each default
+# argument (ruff B008): safe to share because RetryPolicy is a frozen dataclass.
+DEFAULT_RETRY_POLICY = RetryPolicy()
+
+
+def authorized_session(token_path: str, scopes: Sequence[str], token_uri: str = GOOGLE_TOKEN_URI) -> AuthorizedSession:
     """An HTTP session for the account whose OAuth token (authorized-user JSON from SNX-21) is at token_path.
 
     The access token is refreshed in memory as needed; the file is only read, so it can be mounted
@@ -108,7 +111,7 @@ class GoogleApi:
         session: requests.Session,
         api_root: str,
         api_name: str,
-        retry_policy: RetryPolicy = RetryPolicy(),
+        retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._session = session

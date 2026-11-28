@@ -8,7 +8,7 @@ bytes is a real discrepancy rather than label noise.
 from __future__ import annotations
 
 import base64
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email import policy
 from email.headerregistry import Address
 from email.message import EmailMessage
@@ -109,7 +109,7 @@ def _internal_date(value: str | None) -> datetime | None:
     Date header; the SNX-21 spike used the same field.
     """
     try:
-        return datetime.fromtimestamp(int(value) / 1000, tz=timezone.utc) if value else None
+        return datetime.fromtimestamp(int(value) / 1000, tz=UTC) if value else None
     except (TypeError, ValueError, OverflowError):
         return None
 

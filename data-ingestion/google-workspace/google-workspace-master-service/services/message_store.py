@@ -34,7 +34,7 @@ from services.message_resolution import Resolution, decide, opens_inquiry
 log = logging.getLogger(__name__)
 
 
-class StoreOutcome(str, enum.Enum):
+class StoreOutcome(enum.StrEnum):
     INSERTED = "inserted"
     DUPLICATE = "duplicate"  # same key, same bytes: an ordinary replay
     DISCREPANCY = "discrepancy"  # same key, different bytes: kept for review
@@ -96,8 +96,14 @@ def quarantine(cur: Cursor, item: QuarantinedMessage, job_run_id: str) -> StoreO
         VALUES (%s, %s, %s, %s, %s, %s)
         ON CONFLICT ON CONSTRAINT quarantined_messages_source_key DO NOTHING
         """,
-        (item.source_channel, item.source_account_id, item.source_message_id, item.reason, item.payload_bytes,
-         job_run_id),
+        (
+            item.source_channel,
+            item.source_account_id,
+            item.source_message_id,
+            item.reason,
+            item.payload_bytes,
+            job_run_id,
+        ),
     )
     log.warning("Quarantined a %s message (%s)", item.source_channel, item.reason)
     return StoreOutcome.QUARANTINED
@@ -141,7 +147,9 @@ def store_envelope(cur: Cursor, envelope: MessageEnvelope, job_run_id: str) -> t
     return StoreOutcome.INSERTED, opened
 
 
-def stored_message_ids(conn: Connection, source_channel: str, source_account_id: str, message_ids: list[str]) -> set[str]:
+def stored_message_ids(
+    conn: Connection, source_channel: str, source_account_id: str, message_ids: list[str]
+) -> set[str]:
     """Which of these source message IDs bronze already holds for this account.
 
     Lets a connector skip downloading messages it has stored before (resyncs, retried pages).
