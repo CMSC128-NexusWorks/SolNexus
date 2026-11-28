@@ -1,5 +1,9 @@
-# Runtime dependencies of the Google Workspace master service.
-# Versions match the Airflow image the extraction code ran in before it moved here (SNX-67).
-google-auth>=2.30,<3
-requests>=2.32,<3
-psycopg2-binary>=2.9,<3
+# Runtime dependencies of the Google Workspace master service, pinned exactly so every build behaves the same.
+# google-auth, requests and psycopg2-binary: the versions the contract tests run against.
+google-auth==2.63.1
+requests==2.34.2
+psycopg2-binary==2.9.13
+# The HTTP service (SNX-70), the same versions as the API and the mock Google server.
+fastapi==0.165.0
+starlette==1.10.0
+uvicorn==0.54.0
