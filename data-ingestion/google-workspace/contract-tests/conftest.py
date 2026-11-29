@@ -1,10 +1,15 @@
-"""Fixtures for the contract tests: the real master code against the running mock Google server and a real Postgres.
+"""Fixtures for the contract tests: the real master against the running mock Google server and a real Postgres.
 
 These are integration tests, kept apart from both services' unit tests on purpose: they need the network (the mock
-container) and a database. Each fixture skips cleanly when its dependency is not configured:
+and master containers) and a database. Each fixture skips cleanly when its dependency is not configured:
 
 - GOOGLE_WORKSPACE_MOCK_URL: base URL of the mock (e.g. http://google-workspace-mock:8090 in Compose).
 - SOLNEXUS_TEST_DATABASE_URL: a throwaway "*_ingest_test" database migrated to head (data-platform/README.md#tests).
+- GOOGLE_WORKSPACE_MASTER_URL and MASTER_API_TOKEN: the master container under test, configured against the mock
+  (both Google addresses), the same test database and fixtures/mock-google-token.json.
+
+Two kinds of tests use them: test_gmail_sync_* imports the master's code directly (in this process), and
+test_master_scan_api_* drives the master container over HTTP exactly as Airflow will.
 
 The master's code is imported from google-workspace-master-service (put on PYTHONPATH by the Compose service and CI),
 exactly as it runs in production: real google-auth, real requests, real SQL.
@@ -114,3 +119,20 @@ def db():
 @pytest.fixture
 def job_run_id() -> str:
     return f"contract-test-{uuid.uuid4().hex[:12]}"
+
+
+@pytest.fixture(scope="session")
+def master_url() -> str:
+    url = os.environ.get("GOOGLE_WORKSPACE_MASTER_URL", "").rstrip("/")
+    if not url:
+        pytest.skip("GOOGLE_WORKSPACE_MASTER_URL not set; skipping contract tests against the master container")
+    return url
+
+
+@pytest.fixture
+def master_api(master_url) -> requests.Session:
+    """An HTTP session to the master carrying Airflow's bearer token, as the ingest DAG will send it."""
+    session = requests.Session()
+    session.headers["Authorization"] = f"Bearer {os.environ.get('MASTER_API_TOKEN', '')}"
+    session.base_url = master_url  # type: ignore[attr-defined]  # read by the helpers in the test module
+    return session
