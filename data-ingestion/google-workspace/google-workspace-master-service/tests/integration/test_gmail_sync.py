@@ -5,64 +5,12 @@ from __future__ import annotations
 import pytest
 
 from services.checkpoints import load_checkpoint
-from services.gmail_client import HistoryExpired
 from services.gmail_sync import SyncSettings, sync_mailbox
 from services.google_api import GoogleRetriesExhausted
+from tests.fake_gmail import FakeMailbox
 from tests.gmail_messages import api_message, inbound, outbound, rfc822
 
 RUN = "test-run"
-
-
-class FakeMailbox:
-    """Implements the GmailClient methods sync_mailbox uses, over an in-memory mailbox.
-
-    page_size makes multi-page listings; fail_on_list_call injects a failure on that call number;
-    history_expired simulates Gmail having dropped the stored cursor.
-    """
-
-    def __init__(self, address: str, page_size: int = 2):
-        self.address = address
-        self.page_size = page_size
-        self.messages: dict[str, dict] = {}
-        self.history_id = 100
-        self.added_since: dict[int, list[str]] = {}  # history_id at add time -> ids
-        self.fail_on_list_call: int | None = None
-        self.history_expired = False
-        self.list_calls = 0
-        self.fetched: list[str] = []
-        self.queries: list[tuple] = []
-
-    def add(self, message: dict) -> None:
-        self.messages[message["id"]] = message
-        self.added_since.setdefault(self.history_id, []).append(message["id"])
-        self.history_id += 1
-
-    def get_profile(self):
-        return {"emailAddress": self.address, "historyId": str(self.history_id)}
-
-    def list_message_ids(self, query, label_id, page_token):
-        self.queries.append(("list", query, label_id))
-        return self._page(list(self.messages), page_token)
-
-    def list_history(self, start_history_id, label_id, page_token):
-        if self.history_expired:
-            raise HistoryExpired("expired")
-        self.queries.append(("history", start_history_id, label_id))
-        ids = [i for h, batch in sorted(self.added_since.items()) if h >= int(start_history_id) for i in batch]
-        page, next_token = self._page(ids, page_token)
-        return page, next_token, str(self.history_id)
-
-    def get_raw_message(self, message_id):
-        self.fetched.append(message_id)
-        return self.messages.get(message_id)
-
-    def _page(self, ids, page_token):
-        self.list_calls += 1
-        if self.list_calls == self.fail_on_list_call:
-            raise GoogleRetriesExhausted("injected failure")
-        start = int(page_token or 0)
-        end = start + self.page_size
-        return ids[start:end], (str(end) if end < len(ids) else None)
 
 
 def stored_ids(db, mailbox):
