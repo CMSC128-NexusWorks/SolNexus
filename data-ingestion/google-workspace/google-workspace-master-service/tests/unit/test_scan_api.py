@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from master_app import build_master_app
 from master_database import DatabaseUnavailable
 from master_settings import MasterSettings
-from services.scan_records import ActiveScanExists, ScanRecord
+from services.scan_records import ActiveScanExists, ScanRecord, ScanStartContended
 from services.scan_runner import ScanSourceNotImplemented
 
 TOKEN = "ci-scan-api-token"
@@ -165,6 +165,14 @@ def test_database_outage_is_503(client, scans):
     scans.start_outcome = DatabaseUnavailable("OperationalError")
 
     assert client.post("/api/scans", json=START).status_code == 503
+
+
+def test_a_start_that_keeps_racing_a_finishing_scan_is_503_not_500(client, scans):
+    scans.start_outcome = ScanStartContended("a gmail scan kept finishing as this one started; try again")
+
+    response = client.post("/api/scans", json=START)
+
+    assert response.status_code == 503 and response.json()["error"] == "UNAVAILABLE"
 
 
 @pytest.mark.parametrize(

@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from master_database import DatabaseUnavailable
-from services.scan_records import ActiveScanExists, ScanRecord
+from services.scan_records import ActiveScanExists, ScanRecord, ScanStartContended
 from services.scan_runner import ScanSourceNotImplemented
 
 # Failed scans Airflow should retry later (the cause clears with time), versus those that need a person:
@@ -136,7 +136,7 @@ def envelope_error(status: int, code: str, message: str, **extra: Any) -> JSONRe
         200: {"model": ScanEnvelope, "description": "This requester's own scan was already active; it is returned"},
         409: {"description": "Another requester's scan is active for this source (active_scan_id in the body)"},
         501: {"description": "This source cannot be scanned yet"},
-        503: {"description": "The database is unavailable"},
+        503: {"description": "The database is unavailable, or the start collided with a scan finishing; try again"},
     },
 )
 def start_scan(body: StartScanRequest, request: Request) -> Any:
@@ -157,6 +157,9 @@ def start_scan(body: StartScanRequest, request: Request) -> Any:
         )
     except ScanSourceNotImplemented as exc:
         return envelope_error(501, "NOT_IMPLEMENTED", str(exc))
+    except ScanStartContended as exc:
+        # Transient by nature: 503 tells Airflow to retry, where a 500 would read as a bug.
+        return envelope_error(503, "UNAVAILABLE", str(exc))
     except DatabaseUnavailable:
         return envelope_error(503, "UNAVAILABLE", "the database is unavailable; try again later")
     return ScanEnvelope(data=scan_from_record(record))

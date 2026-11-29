@@ -451,7 +451,7 @@
             "description": "This source cannot be scanned yet"
           },
           "503": {
-            "description": "The database is unavailable"
+            "description": "The database is unavailable, or the start collided with a scan finishing; try again"
           }
         },
         "summary": "Start Scan",

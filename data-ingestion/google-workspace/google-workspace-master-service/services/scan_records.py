@@ -69,6 +69,11 @@ class ActiveScanExists(Exception):
         self.existing = existing
 
 
+class ScanStartContended(Exception):
+    """Starting a scan kept colliding with another scan for the same account that finished at that very moment.
+    Nothing is wrong; the caller should simply try again."""
+
+
 def _row_to_record(row: tuple) -> ScanRecord:
     return ScanRecord(*row)
 
@@ -78,29 +83,34 @@ def create_scan(conn: Connection, source: ScanSource, account: str, requested_by
 
     The database's partial unique index decides, not a check beforehand: two requests racing each other cannot
     both get past an INSERT the way they could both get past a SELECT.
+
+    If the conflicting scan finishes between the refused INSERT and the read that looks it up, the account is free
+    again, so the INSERT is tried once more. Losing that race twice in a row raises ScanStartContended (the API
+    answers 503, try again) rather than leaking the raw UniqueViolation as a 500.
     """
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                f"""
-                INSERT INTO app.ingestion_scans (source, source_account_id, requested_by)
-                VALUES (%s, %s, %s)
-                RETURNING {_SCAN_COLUMNS}
-                """,
-                (source, account, requested_by),
-            )
-            record = _row_to_record(cur.fetchone())
-        conn.commit()
-        return record
-    except errors.UniqueViolation as exc:
-        conn.rollback()
-        if exc.diag.constraint_name != "ingestion_scans_one_active_per_account":
-            raise
-        existing = find_active_scan(conn, source, account)
-        if existing is None:
-            # The active scan finished between the INSERT and this read: the caller may simply try again.
-            raise
-        raise ActiveScanExists(existing) from exc
+    for _attempt in range(2):
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    INSERT INTO app.ingestion_scans (source, source_account_id, requested_by)
+                    VALUES (%s, %s, %s)
+                    RETURNING {_SCAN_COLUMNS}
+                    """,
+                    (source, account, requested_by),
+                )
+                record = _row_to_record(cur.fetchone())
+            conn.commit()
+            return record
+        except errors.UniqueViolation as exc:
+            conn.rollback()
+            if exc.diag.constraint_name != "ingestion_scans_one_active_per_account":
+                raise
+            existing = find_active_scan(conn, source, account)
+            if existing is not None:
+                raise ActiveScanExists(existing) from exc
+            # The active scan finished in between: loop and try the INSERT again.
+    raise ScanStartContended(f"a {source} scan kept finishing as this one started; try again")
 
 
 def find_active_scan(conn: Connection, source: ScanSource, account: str) -> ScanRecord | None:

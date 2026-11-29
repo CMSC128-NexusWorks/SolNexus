@@ -49,3 +49,27 @@ def test_recent_scans_are_listed_newest_first(db, account):
     ]
 
     assert listed == [second.scan_id, first.scan_id]
+
+
+def test_a_start_that_races_a_scan_finishing_tries_again_and_starts(db, account, monkeypatch):
+    active = scan_records.create_scan(db, "gmail", account, "manual:someone")
+    real_find = scan_records.find_active_scan
+
+    def finishes_just_before_the_lookup(conn, source, account_id):
+        # The race: the INSERT was refused because `active` was running, then it finished before this read.
+        scan_records.mark_failed(conn, active.scan_id, "internal_error", "finished meanwhile")
+        return real_find(conn, source, account_id)
+
+    monkeypatch.setattr(scan_records, "find_active_scan", finishes_just_before_the_lookup)
+
+    started = scan_records.create_scan(db, "gmail", account, "airflow:test-run")
+
+    assert started.status == "queued" and started.scan_id != active.scan_id
+
+
+def test_losing_that_race_twice_is_reported_as_contended_not_a_raw_database_error(db, account, monkeypatch):
+    scan_records.create_scan(db, "gmail", account, "manual:someone")
+    monkeypatch.setattr(scan_records, "find_active_scan", lambda *_args: None)  # always "just finished"
+
+    with pytest.raises(scan_records.ScanStartContended):
+        scan_records.create_scan(db, "gmail", account, "airflow:test-run")
