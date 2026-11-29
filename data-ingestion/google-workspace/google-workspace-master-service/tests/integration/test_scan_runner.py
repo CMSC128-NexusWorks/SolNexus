@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -248,4 +249,18 @@ def test_a_scan_whose_row_was_already_failed_is_not_run(database, db, mailbox, p
     row = scan_row(db, scan.scan_id)
     assert calls == [] and mailbox.fetched == []  # never touched Google, never stored mail
     assert (row.status, row.error_summary) == ("failed", "failed by someone else")  # its outcome stands
+    runner.shutdown()
+
+
+def test_finished_scans_are_not_kept_in_memory(database, db, mailbox, parties):
+    runner = make_runner(database, parties.mailbox, lambda _config: mailbox)
+
+    scan = runner.start_scan("gmail", requested_by="airflow:test-run")
+    runner.wait_for_scan(scan.scan_id, timeout=30)
+    # The done-callback runs just after the result is set, so allow it a moment.
+    deadline = time.monotonic() + 5
+    while scan.scan_id in runner._futures and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    assert runner._futures == {}
     runner.shutdown()

@@ -133,6 +133,7 @@ class ScanRunner:
         self._sync = sync
         # Bounded: at most this many scans run at once; more requests queue in the pool, not in Postgres.
         self._executor = ThreadPoolExecutor(max_workers=max_concurrent_scans, thread_name_prefix="scan")
+        # Scans this process is running or has queued, by scan_id. Finished ones are removed (see start_scan).
         self._futures: dict[str, Future[None]] = {}
         # Startup recovery must succeed once before this process reads or starts any scan. If Postgres was down at
         # startup, it is retried on the first request instead: otherwise a dead process's scan would stay "running"
@@ -169,7 +170,11 @@ class ScanRunner:
         self._ensure_recovered()
         with self._database.connection() as conn:
             record = scan_records.create_scan(conn, source, self._gmail.account, requested_by)
-        self._futures[record.scan_id] = self._executor.submit(self._run_gmail_scan, record.scan_id)
+        future = self._executor.submit(self._run_gmail_scan, record.scan_id)
+        self._futures[record.scan_id] = future
+        # Forget the scan once it finishes, so a master running for months does not keep every Future (and any
+        # exception and traceback attached to it). Runs at once if the scan has already finished.
+        future.add_done_callback(lambda _done, scan_id=record.scan_id: self._futures.pop(scan_id, None))
         log.info("Scan %s queued (source=%s)", record.scan_id, source)
         return record
 
@@ -187,7 +192,7 @@ class ScanRunner:
             return scan_records.list_recent_scans(conn, source, limit)
 
     def wait_for_scan(self, scan_id: str, timeout: float | None = None) -> None:
-        """Block until a scan this process started has finished (for tests and an orderly shutdown)."""
+        """Block until a scan this process started has finished (for tests); returns at once if it already has."""
         future = self._futures.get(scan_id)
         if future is not None:
             future.result(timeout=timeout)
