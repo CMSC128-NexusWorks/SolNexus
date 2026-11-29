@@ -1,6 +1,6 @@
 # SolNexus
 
-A unified lead and client communication pipeline for SolTech EMR. SolNexus brings lead conversations from email, Facebook Messenger and Viber into one searchable system, so the team can track follow-ups and client history without a manually maintained spreadsheet.
+A unified lead and client communication pipeline for SolTech EMR. SolNexus brings lead conversations from Gmail and meeting bookings from Google Calendar into one searchable system, so the team can track follow-ups and client history without a manually maintained spreadsheet. (Facebook Messenger and Viber are out of scope for this delivery, by the Product Owner's decision of November 28, 2026.)
 
 Built by the NexusWorks team for CMSC 128/129.
 
@@ -16,7 +16,7 @@ Built by the NexusWorks team for CMSC 128/129.
 
 ### Phase 1: minimum finished product for this semester
 
-- Automated Gmail ingestion with real synthetic API evidence.
+- Automated Gmail ingestion with real synthetic API evidence, and Google Calendar booking ingestion (bookings arrive through Calendly).
 - Upload of both sheets of the existing SolTech lead spreadsheet through separate format adapters, and download of the current lead list. Spreadsheet rows are clinic/lead records, not conversation exports.
 - Manual clinic creation before any message arrives, plus basic in-app status and next-action-date correction.
 - PostgreSQL bronze storage and dbt silver models for leads and interactions.
@@ -24,9 +24,8 @@ Built by the NexusWorks team for CMSC 128/129.
 - FastAPI backend and React dashboard.
 - Authentication for SolTech staff.
 
-### Phase 2: expansion only after Phase 1 acceptance, as capacity allows
+### Phase 2: on Google Workspace data, in parallel with Phase 1 acceptance as capacity allows
 
-- Automated Facebook Page ingestion after an access and review-path decision, and Viber bot ingestion subject to access and conversation coverage.
 - LLM-based extraction of lead status, next actions and urgency.
 - Amazon S3 raw data lake and dbt gold analytics models.
 - Conversion funnel and response-time reporting.
@@ -36,68 +35,55 @@ Sprint targets and ticket mapping are in the [implementation roadmap](docs/imple
 
 ## Architecture
 
-The pipeline follows a bronze/silver/gold (medallion) architecture. The diagram shows the full target system, including Phase 2 and stretch components.
+The pipeline follows a bronze/silver/gold (medallion) architecture. Airflow orchestrates; the Google Workspace master is the only component that talks to Google. Dashed parts are Phase 2 or stretch.
 
 ```mermaid
 flowchart LR
-    subgraph EXTRACT["Extraction"]
-        E1["Gmail API"]
-        E2["Facebook Graph API"]
-        E3["Viber Bot/REST API"]
-        E4["AWS Cost Explorer API\n(stretch)"]
+    subgraph SRC["Google Workspace"]
+        GMAIL["Gmail"]
+        GCAL["Google Calendar<br/>(Calendly bookings)"]
     end
 
-    subgraph ORCH["Orchestration (Airflow)"]
-        DAG1["ingest_* DAGs\n(per source, scheduled)"]
-        DAG2["extract_and_classify DAG"]
-        DAG3["transform_silver_to_gold DAG"]
-        ALERT["on_failure_callback\n→ team notification"]
+    MASTER["Google Workspace master<br/>scan API · holds the Google token"]
+
+    subgraph ORCH["Airflow"]
+        INGEST["ingest_email · ingest_calendar"]
+        SILVERDAG["transform_bronze_to_silver<br/>(dbt, atomic swap)"]
+        P2DAGS["archive · enrich · gold DAGs<br/>+ failure alerts"]
     end
 
-    subgraph BRONZE_L["Bronze / Raw Layer"]
-        S3["Amazon S3\n(raw conversation objects)"]
-        RAWPG["PostgreSQL\nraw_messages"]
+    subgraph PG["PostgreSQL"]
+        BRONZE[("bronze<br/>append-only evidence")]
+        APPDB[("app<br/>clinics · identities · inquiries")]
+        SILVER[("silver<br/>leads · interactions · meetings")]
+        GOLD[("gold<br/>funnel · response times")]
     end
 
-    subgraph LLM_L["Intelligence Layer"]
-        LLM["LLM Extraction & Classification\n(status, next action, urgency)"]
-    end
+    S3[("S3 archive")]
+    LLM["LLM provider"]
+    API["FastAPI"]
+    DASH["React dashboard"]
 
-    subgraph SILVER_L["Silver Layer (dbt)"]
-        LEADS["leads"]
-        INTER["interactions"]
-    end
+    GMAIL --> MASTER
+    GCAL --> MASTER
+    INGEST -- "scan API" --> MASTER
+    MASTER --> BRONZE
+    MASTER --> APPDB
+    BRONZE --> SILVERDAG
+    APPDB --> SILVERDAG
+    SILVERDAG --> SILVER
+    SILVER --> API
+    API <--> APPDB
+    API --> DASH
+    BRONZE -.-> P2DAGS
+    SILVER -.-> P2DAGS
+    P2DAGS -.-> S3
+    P2DAGS -.-> LLM
+    P2DAGS -.-> GOLD
+    GOLD -.-> API
 
-    subgraph GOLD_L["Gold Layer (dbt)"]
-        FUNNEL["conversion_funnel\n(contacted → proposal →\ndemo → closed)"]
-        RESPTIME["response_time_metrics"]
-    end
-
-    subgraph FIN_L["Finance (stretch)"]
-        FINVIEW["billing_summary"]
-    end
-
-    E1 --> DAG1
-    E2 --> DAG1
-    E3 --> DAG1
-    E4 --> DAG1
-    DAG1 --> S3
-    DAG1 --> RAWPG
-    DAG1 -- "failure" --> ALERT
-
-    S3 --> DAG2
-    RAWPG --> DAG2
-    DAG2 --> LLM
-    LLM --> LEADS
-    LLM --> INTER
-
-    LEADS --> DAG3
-    INTER --> DAG3
-    DAG3 --> FUNNEL
-    DAG3 --> RESPTIME
-    DAG3 -- "failure" --> ALERT
-
-    E4 --> FINVIEW
+    classDef later stroke-dasharray: 5 5
+    class P2DAGS,GOLD,S3,LLM later
 ```
 
 The dashboard has two core views on one screen: **Due today** (leads to follow up today) above **All leads**.
@@ -112,7 +98,7 @@ See [System Architecture](docs/architecture.md) for details.
 | Backend | FastAPI (Python) |
 | Data | PostgreSQL, dbt, Amazon S3 (Phase 2) |
 | Pipeline | Apache Airflow |
-| Integrations | Gmail API, Facebook Graph API, Viber API, AWS Cost Explorer |
+| Integrations | Gmail API, Google Calendar API; AWS Cost Explorer (stretch) |
 
 ## Getting started
 
