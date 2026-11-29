@@ -1,8 +1,8 @@
 """The Google Workspace master's HTTP service: health, readiness and the scan API Airflow calls (SNX-70).
 
-The master is the only part of SolNexus that talks to Google. Airflow will ask it to run scans over HTTP instead of
-importing its code, so the master needs to be a long-running service with its own settings, database pool and
-health checks. Its routes, apart from health, will require Airflow's bearer token.
+The master is the only part of SolNexus that talks to Google. Airflow asks it to run scans over HTTP instead of
+importing its code, so the master is a long-running service with its own settings, database pool and health
+checks. Its routes, apart from health, require Airflow's bearer token.
 
 Scans run in the background (services.scan_runner); at startup the runner marks scans a previous process left
 unfinished as interrupted, and at shutdown its thread pool stops.
