@@ -235,7 +235,7 @@ flowchart LR
     end
 
     subgraph MASTER["Google Workspace master"]
-        GSCAN["Gmail scan"]
+        GSCAN["Gmail scan<br/>selects client mail first (SNX-77)"]
         CSCAN["Calendar scan (SNX-72)"]
     end
 
@@ -373,7 +373,8 @@ Re-evaluated on November 29, 2026, after SNX-70. **Status:** *Implemented* is bu
 | 11 | **LLM output is a versioned, append-only suggestion** in `enrichment`, read by dbt; it never overwrites staff state | Decided: in scope (Product Owner, Nov 29); built in SNX-24 / SNX-38 | Silver stays rebuildable and deterministic. Every suggestion is traceable to a model and prompt version and can be re-run. Matches the data contract's Phase 2 boundary | LLM between bronze and silver as silver's input (the earlier diagram; rejected: silver would change with each model call, couldn't be rebuilt, and could overwrite staff decisions) |
 | 12 | **Gold is dbt on published silver and the clinic status history**, run after each silver publication | Proposed for SNX-40 | Metrics only ever reflect a complete, tested silver. The funnel is built from status *transitions*, as the contract requires, not from a snapshot | Metrics computed in the API (rejected: untested and recomputed per request) |
 | 13 | **Failure alerts come from Airflow callbacks**; the dashboard reads the existing `app.pipeline_status` | Proposed for SNX-42 | Every DAG already records `retrying`/`failed` through callbacks, so alerting is one more callback | A separate monitoring service (rejected: more to run than the team needs) |
-| 14 | **Left out from the Glynac reference design:** the core/coordinator service, Kafka/Flink, a database per connector, PII masking | Decided | Airflow coordinates; volume is small; one Postgres (decision 4). SolTech staff own and read the data, and logs still never carry it | Adopting them (rejected: operating cost without a matching need) |
+| 14 | **Gmail messages are selected before bronze** by a deterministic, versioned rule chain on headers and labels; skipped mail is recorded without content ([selection contract](contracts/gmail-selection-v1.md)) | Decided (Product Owner, Nov 29); built in SNX-77 | Stores only client communication (data minimization) and stops noise inquiries. Known threads and people always win over noise rules, so no lead history has holes; unknown external senders are included by default so no lead is lost | Ingest everything and filter in silver (rejected: unrelated, possibly personal mail stored for good in append-only bronze). Label-only ingestion (kept as an option, not the default: one missed filter loses a lead). LLM classification (rejected: sends non-client mail to a third party and makes bronze depend on a model) |
+| 15 | **Left out from the Glynac reference design:** the core/coordinator service, Kafka/Flink, a database per connector, PII masking | Decided | Airflow coordinates; volume is small; one Postgres (decision 4). SolTech staff own and read the data, and logs still never carry it | Adopting them (rejected: operating cost without a matching need) |
 
 **Open questions for the team:**
 

@@ -5,7 +5,7 @@ Lead and client communication pipeline for SolTech EMR, our client. Conversation
 ## Where to look
 
 - **API shapes, data ownership, import rules:** `docs/contracts/phase1-data-api-v1.md`. Message-to-clinic linking is in `docs/contracts/phase1-identity-v1.md`. The contract is the single source of truth: when it changes, update `web/src/lib/api/types.ts` and `web/src/mocks/` in the same PR.
-- **Scope and sprint targets:** `docs/implementation_roadmap.md`. Phase 1 is the semester deliverable. Data sources are Google Workspace only; Facebook and Viber are out of scope (Product Owner, November 28, 2026). Google Phase 2 work (LLM enrichment, S3 retention, gold analytics, alerts) may run in parallel with Phase 1 acceptance, one PR per ticket, on live evidence. The calendar contract is `docs/contracts/google-calendar-v1.md`.
+- **Scope and sprint targets:** `docs/implementation_roadmap.md`. Phase 1 is the semester deliverable. Data sources are Google Workspace only; Facebook and Viber are out of scope (Product Owner, November 28, 2026). Google Phase 2 work (LLM enrichment, S3 retention, gold analytics, alerts) may run in parallel with Phase 1 acceptance, one PR per ticket, on live evidence. The calendar contract is `docs/contracts/google-calendar-v1.md`; which Gmail messages are ingested at all is `docs/contracts/gmail-selection-v1.md`.
 - **Requirement IDs (FR-xx, NFR-xx):** `docs/software_requirements.md`.
 - **Screens:** `docs/wireframes/`. They are low-fidelity: follow their structure and fields, not their visual styling.
 - **Schema changes, migrations, table ownership:** `docs/database.md`. Read it before touching `api/migrations/` or writing to `bronze` or `app` tables.

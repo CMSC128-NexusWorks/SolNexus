@@ -49,6 +49,7 @@ Priority labels map to Jira native priorities: P0 Highest, P1 High, P2 Medium, P
 | [SNX-53](https://jemarcobriz123-1788442076746.atlassian.net/browse/SNX-53) | Download current lead data as a spreadsheet | DATA | P0 | Sprint 3 |
 | [SNX-67](https://jemarcobriz123-1788442076746.atlassian.net/browse/SNX-67) | Complete Google Workspace ingestion end to end (Gmail + Calendar, FR-22) | INTEGRATION | P0 | Sprint 4 |
 | [SNX-68](https://jemarcobriz123-1788442076746.atlassian.net/browse/SNX-68)–[SNX-76](https://jemarcobriz123-1788442076746.atlassian.net/browse/SNX-76) | SNX-67 subtasks: Calendar docs, mock Google server, master scan API, calendar bronze, calendar extraction, silver.meetings, meetings API, dashboard, end-to-end verification | mixed | P0 | Sprint 4 |
+| [SNX-77](https://jemarcobriz123-1788442076746.atlassian.net/browse/SNX-77) | SNX-67 subtask: select client-related Gmail messages before bronze ([selection contract](contracts/gmail-selection-v1.md)) | INTEGRATION | P0 | Sprint 4 |
 
 ### Release stabilization
 

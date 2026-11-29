@@ -70,7 +70,7 @@ The task's return value (shown in XCom and the log) is the master's `scan_id` pl
 
 The master's other settings: [its configuration table](../data-ingestion/google-workspace/google-workspace-master-service/README.md#configuration).
 
-**Choosing what to ingest is still an open decision.** With `GMAIL_LABEL_ID` empty, every sender becomes a "Clinic name unknown" inquiry, including newsletters and notifications. Until the team agrees on a selection rule, for example a Gmail filter that applies a "SolNexus" label, run against a mailbox that holds only synthetic lead conversations.
+**What to ingest is decided, not built yet.** The [Gmail selection contract](../docs/contracts/gmail-selection-v1.md) keeps only client communication: newsletters, notifications, internal and vendor mail are skipped before anything is stored (SNX-77). Until SNX-77 lands, every sender with `GMAIL_LABEL_ID` empty becomes a "Clinic name unknown" inquiry, so run against a mailbox that holds only synthetic lead conversations.
 
 ## Run status and freshness
 
