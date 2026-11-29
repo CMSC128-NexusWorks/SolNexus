@@ -262,17 +262,43 @@ jobs:
           done
           echo "The mock did not become healthy; its log:" && docker logs google-workspace-mock && exit 1
 
-      # Mirrors `docker compose --profile test run --rm google-workspace-contract-tests`. The master's code is
-      # imported from its folder (PYTHONPATH), exactly as it runs in production; only Google's two addresses
-      # (API and token endpoint) point at the mock.
+      # The master under contract test, from its real image, exactly as google-workspace-master-for-tests runs it in
+      # Compose: ci mode, both Google addresses on the mock, this job's throwaway database, and the mock's public
+      # fake credentials. Host networking lets it reach the mock (127.0.0.1:18090) and Postgres (localhost:5432).
+      - name: Start the master under test
+        run: |
+          docker build --tag solnexus-google-workspace-master:ci data-ingestion/google-workspace/google-workspace-master-service
+          docker run --detach --name google-workspace-master --network host \
+            --volume "$GITHUB_WORKSPACE/data-ingestion/google-workspace/contract-tests/fixtures:/contract-fixtures:ro" \
+            --env MASTER_ENVIRONMENT=ci \
+            --env MASTER_API_TOKEN=contract-test-token \
+            --env DATABASE_URL="$INGEST_TEST_DATABASE_URL" \
+            --env GOOGLE_TOKEN_FILE=/contract-fixtures/mock-google-token.json \
+            --env GOOGLE_ACCOUNT_EMAIL=sales@soltech.example.test \
+            --env GOOGLE_GMAIL_API_ROOT=http://127.0.0.1:18090/gmail/v1/users/me \
+            --env GOOGLE_TOKEN_URI=http://127.0.0.1:18090/token \
+            solnexus-google-workspace-master:ci
+          for _ in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/api/health/ready; then echo; exit 0; fi
+            sleep 1
+          done
+          echo "The master did not become ready; its log:" && docker logs google-workspace-master && exit 1
+
+      # Mirrors `docker compose --profile test run --rm google-workspace-contract-tests`: the master's code imported
+      # from its folder (PYTHONPATH) in-process, and the master container above driven over HTTP. Only Google's two
+      # addresses (API and token endpoint) point at the mock.
       - name: Run contract tests (master against the mock)
         working-directory: data-ingestion/google-workspace/contract-tests
         env:
           GOOGLE_WORKSPACE_MOCK_URL: http://127.0.0.1:18090
+          GOOGLE_WORKSPACE_MASTER_URL: http://127.0.0.1:8000
+          MASTER_API_TOKEN: contract-test-token
           SOLNEXUS_TEST_DATABASE_URL: ${{ env.INGEST_TEST_DATABASE_URL }}
           PYTHONPATH: ${{ github.workspace }}/data-ingestion/google-workspace/google-workspace-master-service
         run: python -m pytest -p no:cacheprovider -rs
 
-      - name: Show the mock's log if anything failed
+      - name: Show the mock's and the master's logs if anything failed
         if: failure()
-        run: docker logs google-workspace-mock || true
+        run: |
+          docker logs google-workspace-mock || true
+          docker logs google-workspace-master || true
