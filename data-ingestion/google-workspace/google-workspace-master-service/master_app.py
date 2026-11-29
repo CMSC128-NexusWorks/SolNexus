@@ -62,18 +62,22 @@ class BackgroundScans(Protocol):
     def shutdown(self) -> None: ...
 
 
-def error_envelope(status: int, message: str) -> JSONResponse:
+def error_envelope(status: int, message: str, headers: dict[str, str] | None = None) -> JSONResponse:
     """The master's error response. Never includes exception text or a stack trace."""
     code = ERROR_CODE_BY_STATUS.get(status, f"HTTP_{status}")
     return JSONResponse(
-        status_code=status, content={"success": False, "error": code, "message": message, "status": status}
+        status_code=status,
+        content={"success": False, "error": code, "message": message, "status": status},
+        headers=headers,
     )
 
 
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
-        return error_envelope(exc.status_code, str(exc.detail))
+        # Keep the exception's headers: a 401 must carry WWW-Authenticate (RFC 7235) so clients know how to
+        # authenticate, and rebuilding the body is exactly where that header gets dropped.
+        return error_envelope(exc.status_code, str(exc.detail), headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
