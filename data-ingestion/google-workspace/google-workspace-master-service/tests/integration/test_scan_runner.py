@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from master_database import MasterDatabase
+from master_database import DatabaseUnavailable, MasterDatabase
 from services import scan_records
 from services.google_api import GoogleAuthError
 from services.scan_records import ActiveScanExists
@@ -140,4 +140,49 @@ def test_startup_recovery_fails_scans_a_dead_process_left_behind(database, db, m
     assert recovered >= 1 and (failed.status, failed.error_code) == ("failed", "interrupted")
     # The account is free again: a new scan can start.
     runner.wait_for_scan(runner.start_scan("gmail", requested_by="airflow:after").scan_id, timeout=30)
+    runner.shutdown()
+
+
+class DownAtFirst:
+    """The real pool, except that the first `failures` borrows fail as if Postgres were still starting."""
+
+    def __init__(self, database: MasterDatabase, failures: int) -> None:
+        self._database = database
+        self._failures_left = failures
+
+    def connection(self):
+        if self._failures_left > 0:
+            self._failures_left -= 1
+            raise DatabaseUnavailable("OperationalError")
+        return self._database.connection()
+
+
+def test_recovery_that_failed_at_startup_runs_before_the_first_scan(database, db, mailbox, parties):
+    leftover = scan_records.create_scan(db, "gmail", parties.mailbox, "airflow:before-the-crash")
+    scan_records.mark_running(db, leftover.scan_id)
+    runner = make_runner(DownAtFirst(database, failures=1), parties.mailbox, lambda _config: mailbox)
+    with pytest.raises(DatabaseUnavailable):
+        runner.recover_interrupted_scans()  # what the lifespan hit while Postgres was down
+
+    # Without the retry this is ActiveScanExists for the dead process's scan, on every run until a restart.
+    scan = runner.start_scan("gmail", requested_by="airflow:after-the-outage")
+    runner.wait_for_scan(scan.scan_id, timeout=30)
+
+    assert (scan_row(db, leftover.scan_id).status, scan_row(db, leftover.scan_id).error_code) == (
+        "failed",
+        "interrupted",
+    )
+    assert scan_row(db, scan.scan_id).status == "succeeded"
+    runner.shutdown()
+
+
+def test_polling_a_dead_processes_scan_after_a_failed_recovery_sees_it_failed(database, db, mailbox, parties):
+    leftover = scan_records.create_scan(db, "gmail", parties.mailbox, "airflow:before-the-crash")
+    runner = make_runner(DownAtFirst(database, failures=1), parties.mailbox, lambda _config: mailbox)
+    with pytest.raises(DatabaseUnavailable):
+        runner.recover_interrupted_scans()
+
+    polled = runner.get_scan(leftover.scan_id)
+
+    assert (polled.status, polled.error_code) == ("failed", "interrupted")
     runner.shutdown()

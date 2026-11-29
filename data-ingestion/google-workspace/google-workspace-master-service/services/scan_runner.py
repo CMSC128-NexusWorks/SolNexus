@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager
@@ -125,19 +126,39 @@ class ScanRunner:
         # Bounded: at most this many scans run at once; more requests queue in the pool, not in Postgres.
         self._executor = ThreadPoolExecutor(max_workers=max_concurrent_scans, thread_name_prefix="scan")
         self._futures: dict[str, Future[None]] = {}
+        # Startup recovery must succeed once before this process reads or starts any scan. If Postgres was down at
+        # startup, it is retried on the first request instead: otherwise a dead process's scan would stay "running"
+        # forever, refusing every new scan for its account with 409 and keeping pollers waiting on it.
+        self._recovered = False
+        self._recovery_lock = threading.Lock()
 
     def recover_interrupted_scans(self) -> int:
-        """Mark scans a previous master process left queued or running as failed (interrupted). Run at startup."""
-        with self._database.connection() as conn:
-            failed = scan_records.fail_interrupted_scans(conn)
+        """Mark scans a previous master process left queued or running as failed (interrupted).
+
+        Runs at startup, and again on the next request if the database was unavailable then. It runs at most once
+        successfully per process, always before this process starts its first scan, so it can never fail a scan
+        this process is running. Raises DatabaseUnavailable while Postgres cannot be reached.
+        """
+        with self._recovery_lock:
+            if self._recovered:
+                return 0
+            with self._database.connection() as conn:
+                failed = scan_records.fail_interrupted_scans(conn)
+            self._recovered = True
         if failed:
             log.warning("Marked %d scan(s) interrupted by a master restart as failed", failed)
         return failed
+
+    def _ensure_recovered(self) -> None:
+        """Finish startup recovery first if it could not run at startup (cheap once it has run)."""
+        if not self._recovered:
+            self.recover_interrupted_scans()
 
     def start_scan(self, source: ScanSource, requested_by: str) -> ScanRecord:
         """Record a queued scan and start it in the background. Raises ActiveScanExists or ScanSourceNotImplemented."""
         if source != "gmail":
             raise ScanSourceNotImplemented(f"{source} scans are not available yet")
+        self._ensure_recovered()
         with self._database.connection() as conn:
             record = scan_records.create_scan(conn, source, self._gmail.account, requested_by)
         self._futures[record.scan_id] = self._executor.submit(self._run_gmail_scan, record.scan_id)
@@ -146,11 +167,14 @@ class ScanRunner:
 
     def get_scan(self, scan_id: str) -> ScanRecord | None:
         """One scan's current row, for status polling."""
+        # A poller may be waiting on a scan the previous process left behind: recover first so it sees "failed".
+        self._ensure_recovered()
         with self._database.connection() as conn:
             return scan_records.get_scan(conn, scan_id)
 
     def list_recent_scans(self, source: ScanSource | None, limit: int) -> list[ScanRecord]:
         """Recent scans, newest first, optionally for one source."""
+        self._ensure_recovered()
         with self._database.connection() as conn:
             return scan_records.list_recent_scans(conn, source, limit)
 

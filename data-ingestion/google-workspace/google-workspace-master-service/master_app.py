@@ -105,9 +105,9 @@ def build_master_app(settings: MasterSettings, database: ReachableDatabase, scan
         try:
             scans.recover_interrupted_scans()
         except DatabaseUnavailable:
-            # Postgres down at boot: start anyway (readiness reports it). Leftover scans stay marked active until
-            # the next start that can reach the database, and Airflow's own timeout covers the wait meanwhile.
-            log.warning("Could not check for interrupted scans at startup: database unavailable")
+            # Postgres down at boot: start anyway (readiness reports it). The runner retries recovery before it
+            # reads or starts any scan, so a dead process's leftover scans cannot block the account.
+            log.warning("Could not check for interrupted scans at startup (database unavailable); will retry")
         yield
         # On shutdown, stop taking scan work, then give pooled connections back to Postgres.
         scans.shutdown()
