@@ -123,7 +123,7 @@ See [System Architecture](docs/architecture.md) for details.
 
 ### Run the full stack
 
-The Phase 1 scaffold runs as Docker Compose services: PostgreSQL, FastAPI, the React frontend and Apache Airflow (webserver and scheduler).
+The Phase 1 scaffold runs as Docker Compose services: PostgreSQL, FastAPI, the React frontend, Apache Airflow (webserver and scheduler) and the Google Workspace master, which reads Gmail for Airflow. The master stops at startup with a report until its Google token and `.env` settings are in place; see [its README](data-ingestion/google-workspace/google-workspace-master-service/README.md#run-it). Everything else runs without it.
 
 ```bash
 cp .env.example .env
@@ -146,6 +146,7 @@ See [Staff sign-in and sessions](docs/authentication.md) for session rules and c
 | React dashboard | http://localhost:5173 |
 | FastAPI (`GET /health`) | http://localhost:8000/health |
 | Airflow UI | http://localhost:8080 |
+| Google Workspace master (`GET /api/health/ready`) | http://127.0.0.1:18100/api/health/ready |
 | PostgreSQL | `localhost:5433` |
 
 The default Airflow login is `admin` / `admin`; override it in `.env`.
@@ -206,7 +207,7 @@ AI coding agents read [`AGENTS.md`](AGENTS.md) for the same rules plus project c
 | **Frontend** | `npm ci`, then `typecheck`, `lint`, `format:check`, `test` (vitest) and `build` (production Vite bundle) in `web/` | `cd web && npm ci && npm run typecheck && npm run lint && npm run format:check && npm run test && npm run build` |
 | **Backend** | `pytest` in `api/`, against a PostgreSQL service container (it creates its own `solnexus_test` database) | `docker compose run --rm api pytest` |
 | **Airflow** | `pytest` in `data-platform/`, inside the project's Airflow image: DAG import test, run status and silver publication, including Postgres-backed tests against a throwaway `solnexus_ingest_test` database migrated to head | `docker compose --profile test run --rm airflow-tests` (add the database steps in [data-platform/README.md](data-platform/README.md#tests) to include the Postgres-backed tests) |
-| **Google Workspace** | Three tiers, against the same kind of throwaway database: the master's unit tests (Google faked in memory); the mock Google server's ruff and unit tests; contract tests running the master's real Gmail sync against the mock, started from its image | `docker compose --profile test run --rm google-workspace-master-tests`, then `google-workspace-mock-tests`, then `google-workspace-contract-tests` (set `SOLNEXUS_TEST_DATABASE_URL` as for the Airflow tests) |
+| **Google Workspace** | Three tiers, against the same kind of throwaway database: the master's unit tests (Google faked in memory); the mock Google server's ruff and unit tests; contract tests against the mock (started from its image): the master's Gmail sync in-process, and the master's own image over HTTP | `docker compose --profile test run --rm google-workspace-master-tests`, then `google-workspace-mock-tests`, then `google-workspace-contract-tests` (set `SOLNEXUS_TEST_DATABASE_URL` as for the Airflow tests) |
 
 - `npm run format:check` fails on unformatted files; fix them with `npm run format` in `web/`.
 - Locally, the Airflow and Google Workspace tests that need Postgres skip unless `SOLNEXUS_TEST_DATABASE_URL` is set. CI sets it; to run them yourself, follow [data-platform/README.md](data-platform/README.md#tests).

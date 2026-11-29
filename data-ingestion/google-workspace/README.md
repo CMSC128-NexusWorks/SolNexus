@@ -9,11 +9,10 @@ Google, a mock of Google for local runs and tests, and the contracts between the
 
 | Folder | What it is | Status |
 |---|---|---|
-| `google-workspace-master-service/` | Talks to Google: fetch, parse, store to bronze, keep each source's sync cursor. Flat layout: `services/` for logic, `tests/unit/` for tests | Gmail extraction moved here from `data-platform/include` |
+| [`google-workspace-master-service/`](google-workspace-master-service/README.md) | Talks to Google: fetch, parse, store to bronze, keep each source's sync cursor. Serves the scan API Airflow calls | Gmail scans over HTTP (SNX-70); Calendar follows with SNX-72 |
 | [`google-workspace-mock-server/`](google-workspace-mock-server/README.md) | A fake Gmail and Calendar API that behaves like Google (paths, shapes, errors, OAuth), seeded with synthetic data, with runtime controls and fault injection | Built (SNX-69) |
-| `contracts/` | Machine-readable contracts: the master's scan API and the record shapes it writes | Planned |
-| `contract-tests/` | Integration tests: the master's real code against the running mock and a throwaway Postgres | Gmail sync covered (SNX-69); Calendar follows with SNX-72 |
-| `docs/` | Authorization, field mapping, incremental sync, running the master | Planned |
+| `contracts/` | Machine-readable contracts. [`master-api.openapi.json`](contracts/master-api.openapi.json): the scan API, generated from the code and checked by a test | Scan API (SNX-70) |
+| `contract-tests/` | Integration tests against the running mock and a throwaway Postgres: the master's code in-process, and its image over HTTP | Gmail covered (SNX-69, SNX-70); Calendar follows with SNX-72 |
 
 ## How it fits the rest of SolNexus
 
@@ -36,11 +35,23 @@ shared Google API layer (auth, retries, error classes) under every Google produc
 - *PII masking.* SolTech staff are the data owners and read the real conversations. Logs still never carry
   addresses or content.
 
-## Transition
+## How Airflow and the master talk
 
-Until the master has its scan API, Airflow's `ingest_email` DAG imports the master's `services` package
-directly (mounted read-only and put on `PYTHONPATH` in `compose.yaml`). When the scan API lands, the DAG
-switches to calling it over HTTP and that mount is removed.
+Over HTTP only, through the [scan API](google-workspace-master-service/README.md#scan-api). Airflow's
+`ingest_email` starts a scan, polls it, and acts on the result: retry later, or fail at once when a person must
+act. Airflow holds only the master's address and API token; the Google token never leaves the master.
+
+Until SNX-70 the DAG imported the master's `services` package through a read-only mount. That bridge let the
+connector move out of Airflow first and gain its API later (the strangler pattern); it is gone now.
+
+## Run the master
+
+```bash
+docker compose up -d google-workspace-master    # http://127.0.0.1:18100/api/health/ready
+```
+
+What it needs (token file, `.env` settings), its configuration and troubleshooting:
+[the master's README](google-workspace-master-service/README.md).
 
 ## Run the mock Google server
 
@@ -57,7 +68,7 @@ Three tiers, from fastest to most complete:
 ```bash
 docker compose --profile test run --rm google-workspace-master-tests      # master unit tests (Google faked in memory)
 docker compose --profile test run --rm google-workspace-mock-tests        # mock lint + unit tests (no network, no DB)
-docker compose --profile test run --rm google-workspace-contract-tests    # master's real code against the running mock
+docker compose --profile test run --rm google-workspace-contract-tests    # the master (in-process and its image) against the mock
 ```
 
 The Postgres-backed tests use the same throwaway `solnexus_ingest_test` database as the Airflow tests; see

@@ -174,7 +174,7 @@ This section zooms into the ingestion → storage → transformation flow — th
 
 ### 2.1 Description
 
-The pipeline is orchestrated end-to-end by Apache Airflow, which triggers extraction jobs, bronze writes, dbt transformation runs, and (Phase 2) alerts on failure. Each layer has a distinct responsibility:
+The pipeline is orchestrated end-to-end by Apache Airflow, which triggers extraction jobs, bronze writes, dbt transformation runs, and (Phase 2) alerts on failure. Extraction runs in a separate connector service, the [Google Workspace master](../data-ingestion/google-workspace/google-workspace-master-service/README.md): Airflow starts and polls its scans over HTTP, and only the master holds Google credentials and writes bronze (SNX-70). Each layer has a distinct responsibility:
 
 - **Bronze** — raw, untransformed data, tagged with source channel and ingestion timestamp, preserved for traceability (NFR-09) and retained even if downstream transformation logic changes.
 - **Silver** — cleaned, deduplicated, and normalized `leads` and `interactions` tables, produced by modular dbt models (NFR-01, NFR-06). In Phase 2, an LLM extraction step sits between bronze and silver to convert unstructured message text into structured fields (status, next action, urgency/sentiment) before the dbt models consume it.
