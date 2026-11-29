@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 
 import pytest
 
@@ -44,5 +46,39 @@ def test_a_borrowed_connections_open_transaction_is_rolled_back_on_return(databa
         with database.connection() as conn, conn.cursor() as cur:  # pool_size=1: the same connection again
             cur.execute("SELECT to_regclass('pg_temp.pool_probe')")
             assert cur.fetchone()[0] is None  # rolled back, so the next caller starts clean
+    finally:
+        database.close()
+
+
+def test_a_caller_waits_for_a_busy_pool_instead_of_failing(database_url):
+    database = MasterDatabase(database_url, pool_size=1, wait_seconds=10)
+    borrowed, release = threading.Event(), threading.Event()
+
+    def hold_the_only_connection():
+        with database.connection():
+            borrowed.set()
+            release.wait(timeout=10)
+
+    holder = threading.Thread(target=hold_the_only_connection)
+    holder.start()
+    try:
+        borrowed.wait(timeout=10)
+        threading.Timer(0.3, release.set).start()  # the scan-like holder lets go shortly
+        started = time.monotonic()
+        database.check_reachable()  # psycopg2's pool alone would raise PoolError here at once
+
+        assert time.monotonic() - started >= 0.2
+    finally:
+        release.set()
+        holder.join(timeout=10)
+        database.close()
+
+
+def test_a_pool_that_stays_busy_is_reported_unavailable_after_the_wait(database_url):
+    database = MasterDatabase(database_url, pool_size=1, wait_seconds=0.2)
+    try:
+        with database.connection():
+            with pytest.raises(DatabaseUnavailable, match="PoolTimeout"):
+                database.check_reachable()
     finally:
         database.close()

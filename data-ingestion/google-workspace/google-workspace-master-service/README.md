@@ -62,7 +62,7 @@ exits with code 1 instead of starting half-configured. Secret values are never p
 | `GOOGLE_TOKEN_URI` | `https://oauth2.googleapis.com/token` | Google's token endpoint. Same rule. Passed to google-auth explicitly, because it ignores the `token_uri` inside token files |
 | `GMAIL_LABEL_ID` | empty | Gmail label ID that marks lead mail. Empty means the whole mailbox |
 | `GMAIL_BACKFILL_QUERY` | `newer_than:30d` | Gmail search that bounds the first full sync and any recovery resync |
-| `MASTER_DB_POOL_SIZE` | `5` | Most database connections held (1 to 50). Connections open on first use |
+| `MASTER_DB_POOL_SIZE` | `5` | Most database connections held (1 to 50), and at least `MASTER_MAX_CONCURRENT_SCANS` + 2: each running scan holds one for its whole run, and polls and readiness need the rest. Connections open on first use; a caller waits up to 10 s for a free one |
 | `MASTER_MAX_CONCURRENT_SCANS` | `2` | Scans run at once across sources (1 to 4) |
 
 The strict rules mean a production master can never be pointed at the mock or started with `.env.example`'s token.

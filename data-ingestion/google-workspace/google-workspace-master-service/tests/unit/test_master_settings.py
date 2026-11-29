@@ -171,3 +171,14 @@ def test_account_must_be_an_email_address(token_file, value):
     _, problems = collect_settings_or_problems(environment(token_file, GOOGLE_ACCOUNT_EMAIL=value))
 
     assert variables(problems) == {"GOOGLE_ACCOUNT_EMAIL"}
+
+
+@pytest.mark.parametrize(("pool_size", "scans", "accepted"), [("3", "1", True), ("4", "2", True), ("3", "2", False)])
+def test_the_pool_must_leave_connections_for_api_requests_beyond_running_scans(token_file, pool_size, scans, accepted):
+    # Each running scan holds a connection for its whole run; polls and readiness need at least two more.
+    settings, problems = collect_settings_or_problems(
+        environment(token_file, MASTER_DB_POOL_SIZE=pool_size, MASTER_MAX_CONCURRENT_SCANS=scans)
+    )
+
+    assert (settings is not None) is accepted
+    assert accepted or variables(problems) == {"MASTER_DB_POOL_SIZE"}

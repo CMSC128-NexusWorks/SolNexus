@@ -35,6 +35,8 @@ GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
 GOOGLE_API_DOMAIN = "googleapis.com"
 
 MINIMUM_API_TOKEN_LENGTH = 32
+# Pooled connections kept free of scans for API requests (polls, starts) and the readiness check.
+API_CONNECTION_HEADROOM = 2
 # Values that only ever mean "fill me in". Refused outside local/ci/dev even if long enough.
 PLACEHOLDER_TOKEN_MARKERS = ("change-me", "changeme", "placeholder", "replace-me", "example", "not-a-real")
 # Fields an authorized-user token file (the SNX-21 consent flow's output) must contain.
@@ -138,8 +140,21 @@ def collect_settings_or_problems(environ: Mapping[str, str]) -> tuple[MasterSett
     ):
         problems += problems_with_google_address(variable, address, production_like)
 
+    problems_before_sizes = len(problems)
     database_pool_size = read_int_in_range(environ, "MASTER_DB_POOL_SIZE", 5, 1, 50, problems)
     max_concurrent_scans = read_int_in_range(environ, "MASTER_MAX_CONCURRENT_SCANS", 2, 1, 4, problems)
+    needed = max_concurrent_scans + API_CONNECTION_HEADROOM
+    # Compared only when both are valid numbers: otherwise the range problem above already says what to fix.
+    if len(problems) == problems_before_sizes and database_pool_size < needed:
+        problems.append(
+            StartupProblem(
+                "MASTER_DB_POOL_SIZE",
+                f"is {database_pool_size}, but each of the {max_concurrent_scans} concurrent scan(s) holds a "
+                "connection for its whole run, leaving none for status polls and readiness",
+                f"set MASTER_DB_POOL_SIZE to at least {needed} (MASTER_MAX_CONCURRENT_SCANS + "
+                f"{API_CONNECTION_HEADROOM}), or lower MASTER_MAX_CONCURRENT_SCANS.",
+            )
+        )
 
     google_account_email = environ.get("GOOGLE_ACCOUNT_EMAIL", "").strip().lower()
     local_part, _, domain = google_account_email.partition("@")
