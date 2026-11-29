@@ -16,16 +16,15 @@ x-airflow-common: &airflow-common
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     POSTGRES_DB: ${POSTGRES_DB}
     POSTGRES_PORT: "5432"
-    # Airflow-side helpers (data-platform/include/solnexus_ingest), plus the Google Workspace master's
-    # `services` package, which ingest_email imports until the master has its scan API (SNX-67).
-    PYTHONPATH: /opt/airflow/include:/opt/airflow/google-workspace-master
+    # Airflow-side helpers (data-platform/include/solnexus_ingest). Connector code lives in the master, not here.
+    PYTHONPATH: /opt/airflow/include
     # Warehouse connection for PostgresHook(postgres_conn_id="solnexus_db"). JSON instead of a URI so a
     # password containing @ : / # % needs no URL encoding (only " and \ would need JSON escaping).
     AIRFLOW_CONN_SOLNEXUS_DB: '{"conn_type": "postgres", "host": "postgres", "port": 5432, "login": "${POSTGRES_USER}", "password": "${POSTGRES_PASSWORD}", "schema": "${POSTGRES_DB}"}'
-    # Gmail ingestion (SNX-32). The token comes from the SNX-21 consent flow; see data-platform/README.md.
-    GMAIL_TOKEN_FILE: /opt/airflow/secrets/gmail-token.json
-    GMAIL_LABEL_ID: ${GMAIL_LABEL_ID:-}
-    GMAIL_BACKFILL_QUERY: ${GMAIL_BACKFILL_QUERY:-newer_than:30d}
+    # ingest_email asks the Google Workspace master for scans over HTTP (SNX-70). Airflow holds only the master's
+    # address and API token; the Google token, label and backfill window are the master's settings.
+    GOOGLE_WORKSPACE_MASTER_URL: http://google-workspace-master:8000
+    GOOGLE_WORKSPACE_MASTER_API_TOKEN: ${GOOGLE_WORKSPACE_MASTER_API_TOKEN:-}
     # Schedules (SNX-33), cron in Asia/Manila. They take effect only once the DAGs are unpaused.
     GMAIL_SYNC_SCHEDULE: ${GMAIL_SYNC_SCHEDULE:-0 * * * *}
     SILVER_REFRESH_SCHEDULE: ${SILVER_REFRESH_SCHEDULE:-30 * * * *}
@@ -33,12 +32,8 @@ x-airflow-common: &airflow-common
   volumes:
     - ./data-platform/dags:/opt/airflow/dags
     - ./data-platform/include:/opt/airflow/include:ro
-    # Transitional (SNX-67): removed once ingest_email calls the master over HTTP.
-    - ./data-ingestion/google-workspace/google-workspace-master-service:/opt/airflow/google-workspace-master:ro
     - ./data-platform/dbt:/opt/airflow/dbt
     - airflow_logs:/opt/airflow/logs
-    # OAuth files stay on the host and are mounted read-only; the image never contains them.
-    - ./.secrets:/opt/airflow/secrets:ro
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on:
     postgres:
@@ -155,11 +150,12 @@ services:
       - "--"
     command: []
 
-  # Google Workspace master (SNX-70): the service that reads Gmail and Calendar and writes bronze. Opt-in until
-  # Airflow calls it (SNX-70 step 7):  docker compose --profile master up -d google-workspace-master
+  # Google Workspace master (SNX-70): the service that reads Gmail and Calendar and writes bronze. Airflow's
+  # ingest_email calls its scan API (GOOGLE_WORKSPACE_MASTER_URL above), so it starts with the stack. It is the only
+  # service that holds the Google token. Without the token file, account or API token it exits with a report of
+  # what to set, and ingest_email fails visibly until it is fixed.
   # Liveness: http://127.0.0.1:18100/api/health   Readiness (database + token file): /api/health/ready
   google-workspace-master:
-    profiles: ["master"]
     build:
       context: ./data-ingestion/google-workspace/google-workspace-master-service
     environment:
