@@ -8,6 +8,7 @@ from airflow.timetables.datasets import DatasetOrTimeSchedule
 from airflow.timetables.trigger import CronTriggerTimetable
 
 from solnexus_ingest.core.orchestration import GMAIL_BRONZE
+from solnexus_ingest.master_scans import MasterScanSettings
 
 DAGS_DIR = Path(__file__).resolve().parents[1] / "dags"
 
@@ -38,6 +39,23 @@ def test_ingest_email_triggers_silver_and_records_failures(dagbag):
     assert task.outlets == [GMAIL_BRONZE]
     assert task.on_retry_callback and task.on_failure_callback
     assert task.retries == 2
+
+
+def test_ingest_email_stops_waiting_for_the_master_before_airflow_kills_the_task(dagbag):
+    # Ending the wait first turns a slow scan into a clear "retry later" whose retry adopts the running scan,
+    # instead of an execution timeout with no explanation.
+    task = dagbag.dags["ingest_email"].get_task("sync_gmail")
+    settings = MasterScanSettings(base_url="http://unused", api_token="unused")
+
+    assert settings.wait_timeout_seconds + 60 <= task.execution_timeout.total_seconds()
+
+
+def test_ingest_email_no_longer_imports_the_master_code():
+    # Airflow talks to the master over HTTP only (SNX-70); importing its `services` package would bring back
+    # the shared mount and Google credentials in Airflow.
+    source = (DAGS_DIR / "ingest_email.py").read_text(encoding="utf-8")
+
+    assert "from services" not in source and "import services" not in source
 
 
 def test_silver_runs_after_ingestion_and_hourly_as_a_fallback(dagbag):
