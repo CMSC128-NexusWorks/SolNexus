@@ -228,8 +228,30 @@ services:
       - "--"
     command: []
 
-  # Contract tests (SNX-69): the master's real Gmail client and sync against the running mock and a throwaway
-  # Postgres. docker compose --profile test run --rm google-workspace-contract-tests
+  # The master under contract test (SNX-70): the real image in ci mode, with both Google addresses on the mock,
+  # the throwaway test database, and the mock's public fake credentials (contract-tests/fixtures). Started by the
+  # contract tests below. Without SOLNEXUS_TEST_DATABASE_URL it still starts (its pool connects lazily) and the
+  # database-backed tests skip, as everywhere else.
+  google-workspace-master-for-tests:
+    profiles: ["test"]
+    build:
+      context: ./data-ingestion/google-workspace/google-workspace-master-service
+    environment:
+      MASTER_ENVIRONMENT: ci
+      MASTER_API_TOKEN: contract-test-token
+      DATABASE_URL: ${SOLNEXUS_TEST_DATABASE_URL:-postgresql://unset@postgres:5432/no_test_database}
+      GOOGLE_TOKEN_FILE: /contract-fixtures/mock-google-token.json
+      GOOGLE_ACCOUNT_EMAIL: sales@soltech.example.test
+      GOOGLE_GMAIL_API_ROOT: http://google-workspace-mock:8090/gmail/v1/users/me
+      GOOGLE_TOKEN_URI: http://google-workspace-mock:8090/token
+    volumes:
+      - ./data-ingestion/google-workspace/contract-tests/fixtures:/contract-fixtures:ro
+    depends_on:
+      google-workspace-mock:
+        condition: service_healthy
+
+  # Contract tests (SNX-69, SNX-70): the master's real code (in-process) and the master container (over HTTP)
+  # against the running mock and a throwaway Postgres. docker compose --profile test run --rm google-workspace-contract-tests
   # Needs SOLNEXUS_TEST_DATABASE_URL (the *_ingest_test database, data-platform/README.md#tests); the database
   # tests skip without it. Starts the mock first and waits until its health check passes.
   google-workspace-contract-tests:
@@ -239,8 +261,12 @@ services:
     depends_on:
       google-workspace-mock:
         condition: service_healthy
+      google-workspace-master-for-tests:
+        condition: service_healthy
     environment:
       GOOGLE_WORKSPACE_MOCK_URL: http://google-workspace-mock:8090
+      GOOGLE_WORKSPACE_MASTER_URL: http://google-workspace-master-for-tests:8000
+      MASTER_API_TOKEN: contract-test-token
       SOLNEXUS_TEST_DATABASE_URL: ${SOLNEXUS_TEST_DATABASE_URL:-}
       # The master's code, imported exactly as it runs in production.
       PYTHONPATH: /master
