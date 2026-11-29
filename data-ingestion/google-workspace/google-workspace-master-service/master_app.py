@@ -1,4 +1,4 @@
-"""The Google Workspace master's HTTP service: health and readiness now, the scan API in later steps (SNX-70).
+"""The Google Workspace master's HTTP service: health, readiness and the scan API Airflow calls (SNX-70).
 
 The master is the only part of SolNexus that talks to Google. Airflow will ask it to run scans over HTTP instead of
 importing its code, so the master needs to be a long-running service with its own settings, database pool and
@@ -7,10 +7,11 @@ health checks. Its routes, apart from health, will require Airflow's bearer toke
 Scans run in the background (services.scan_runner); at startup the runner marks scans a previous process left
 unfinished as interrupted, and at shutdown its thread pool stops.
 
-Routes so far:
+Routes:
 - GET /api/health        liveness: the process is up. No dependencies, so a database outage never restarts it.
 - GET /api/health/ready  readiness: the database answers and the Google token file is readable. 503 otherwise,
                          naming the failing checks (never their secret details).
+- /api/scans             start and poll scans, behind Airflow's bearer token (scan_api).
 
 Every error uses one envelope, {"success": false, "error": CODE, "message": ..., "status": N}, with no stack trace.
 """
@@ -28,6 +29,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+import scan_api
 from master_database import DatabaseUnavailable, MasterDatabase
 from master_settings import MasterSettings, load_master_settings_or_exit, problems_with_token_file
 from services.scan_runner import GmailScanConfig, ScanRunner
@@ -42,6 +44,7 @@ ERROR_CODE_BY_STATUS = {
     409: "CONFLICT",
     422: "VALIDATION_FAILED",
     500: "INTERNAL_ERROR",
+    501: "NOT_IMPLEMENTED",
     503: "UNAVAILABLE",
 }
 
@@ -54,8 +57,8 @@ class ReachableDatabase(Protocol):
     def close(self) -> None: ...
 
 
-class BackgroundScans(Protocol):
-    """What the app needs from the scan runner at startup and shutdown (tests pass a fake)."""
+class BackgroundScans(scan_api.ScanService, Protocol):
+    """What the app needs from the scan runner: the scan routes' methods plus startup and shutdown."""
 
     def recover_interrupted_scans(self) -> int: ...
 
@@ -110,6 +113,8 @@ def build_master_app(settings: MasterSettings, database: ReachableDatabase, scan
     app = FastAPI(
         title="SolNexus Google Workspace master",
         description="Reads Gmail and Google Calendar for SolTech and writes them to bronze. Called by Airflow.",
+        # The scan API contract's version; bump it on any change Airflow would notice.
+        version="1.0.0",
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
         redoc_url=None,
@@ -119,6 +124,7 @@ def build_master_app(settings: MasterSettings, database: ReachableDatabase, scan
     app.state.settings = settings
     app.state.database = database
     app.state.scans = scans
+    app.include_router(scan_api.router)
 
     @app.get("/api/health")
     def liveness() -> dict[str, str]:
