@@ -54,6 +54,11 @@ class AccountMismatch(Exception):
     """The token file reaches a different mailbox than the one this master is configured for."""
 
 
+class TokenFileUnusable(Exception):
+    """The Google token file is missing, unreadable or malformed. Waiting will not fix it: a person must
+    re-authorize the account or fix the file's mount, so it is classified with revoked consent (auth_required)."""
+
+
 class ScanSourceNotImplemented(Exception):
     """A source the API knows about but cannot scan yet (Calendar, until SNX-72)."""
 
@@ -78,8 +83,8 @@ class ConnectionSource(Protocol):
 
 def error_code_for(exc: BaseException) -> ScanErrorCode:
     """Which of the fixed error codes describes this failure. Airflow decides "retry or alert" from it."""
-    if isinstance(exc, GoogleAuthError):
-        return "auth_required"  # consent revoked or expired: a person must re-authorize
+    if isinstance(exc, (GoogleAuthError, TokenFileUnusable)):
+        return "auth_required"  # consent revoked or expired, or no usable token file: a person must re-authorize
     if isinstance(exc, GooglePolicyError):
         return "permission_denied"  # admin policy, missing scope, bad request: a person must act
     if isinstance(exc, GoogleQuotaExhausted):
@@ -217,7 +222,7 @@ class ScanRunner:
         try:
             with self._database.connection() as conn:
                 scan_records.mark_running(conn, scan_id)
-                client = self._gmail_client_factory(self._gmail)
+                client = self._build_gmail_client()
                 reached = canonical_address(client.get_profile()["emailAddress"])
                 if reached != self._gmail.account:
                     # Addresses stay out of the summary (it reaches the dashboard); the log names neither either.
@@ -233,6 +238,19 @@ class ScanRunner:
             log.info("Scan %s succeeded (%s)", scan_id, summary)
         except Exception as exc:  # noqa: BLE001 - every failure must land on the scan row, see the module docstring
             self._record_failure(scan_id, exc)
+
+    def _build_gmail_client(self) -> Any:
+        """The Gmail client for this scan, read from the token file fresh each time (so a re-authorized file is used
+        without a restart). A file that was deleted, made unreadable or corrupted after startup fails the scan as
+        TokenFileUnusable instead of a retryable internal_error that would spend Airflow's retries first."""
+        try:
+            return self._gmail_client_factory(self._gmail)
+        except (OSError, ValueError) as exc:
+            # OSError: missing or unreadable file. ValueError: not JSON, or google-auth found required fields missing.
+            # Only the exception class is kept: the path and the file's contents stay out of the summary.
+            raise TokenFileUnusable(
+                f"the Google token file is unusable ({type(exc).__name__}); re-authorize or check its mount"
+            ) from exc
 
     def _record_failure(self, scan_id: str, exc: Exception) -> None:
         code = error_code_for(exc)

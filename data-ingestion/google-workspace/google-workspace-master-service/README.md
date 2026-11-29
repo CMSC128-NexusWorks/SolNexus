@@ -94,7 +94,7 @@ starts.
 | `retries_exhausted` | true | Throttling or an outage outlasted the client's backoff |
 | `interrupted` | true | The master restarted mid-scan; the next start marked it failed |
 | `internal_error` | true | Anything unexpected; details in the master's log |
-| `auth_required` | false | Consent expired or was revoked; re-authorize |
+| `auth_required` | false | Consent expired or was revoked, or the token file is missing, unreadable or malformed; re-authorize or fix the mount |
 | `permission_denied` | false | An admin policy, missing scope or refused request |
 | `account_mismatch` | false | The token file belongs to a different account than `GOOGLE_ACCOUNT_EMAIL` |
 

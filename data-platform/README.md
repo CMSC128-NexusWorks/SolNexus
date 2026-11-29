@@ -89,7 +89,7 @@ If a worker is killed mid-task, so that no callback runs, the row can stay `runn
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| Task fails at once with `Gmail needs operator action: scan … failed and needs operator action (auth_required: …)` | Consent expired (External/Testing consent lasts 7 days) or was revoked | Re-authorize with the SNX-21 probe: remove only `.secrets/gmail-token.json`, rerun the probe, then rerun the DAG. The master reads the token file at each scan, so it needs no restart. Nothing is lost, because the checkpoint was not advanced |
+| Task fails at once with `Gmail needs operator action: scan … failed and needs operator action (auth_required: …)` | Consent expired (External/Testing consent lasts 7 days) or was revoked, or the token file is missing, unreadable or malformed (`TokenFileUnusable`) | Re-authorize with the SNX-21 probe: remove only `.secrets/gmail-token.json`, rerun the probe, then rerun the DAG. The master reads the token file at each scan, so it needs no restart. Nothing is lost, because the checkpoint was not advanced |
 | Task fails at once with `… (permission_denied: …)` | A Workspace admin policy blocks the app, or a scope is missing | An admin must allow the app. Retrying won't help |
 | Task fails at once with `… (account_mismatch: …)` | The token file belongs to a different mailbox than `GOOGLE_ACCOUNT_EMAIL` | Re-authorize the right account, or correct the setting |
 | Task fails at once with `the master rejected Airflow's token` | Airflow's and the master's API tokens differ | Both come from `GOOGLE_WORKSPACE_MASTER_API_TOKEN`; after changing it, recreate both with `docker compose up -d` |

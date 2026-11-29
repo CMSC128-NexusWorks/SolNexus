@@ -209,3 +209,28 @@ def test_shutdown_marks_a_still_running_scan_interrupted_and_never_reopens_the_p
     assert row.error_summary == "the master shut down while this scan was in progress"
     with pytest.raises(DatabaseUnavailable, match="PoolClosed"), database.connection():
         pass  # the thread's failure handling could not have built a new, never-closed pool either
+
+
+@pytest.mark.parametrize(
+    ("contents", "cause"),
+    [
+        (None, "FileNotFoundError"),  # deleted or rotated away after startup
+        ("not json", "JSONDecodeError"),
+        ('{"client_id": "id"}', "ValueError"),  # google-auth: required fields missing
+    ],
+)
+def test_an_unusable_token_file_needs_a_person(tmp_path, database, db, mailbox, parties, contents, cause):
+    # `mailbox` is unused by the scan itself; it removes this test's scan rows afterwards.
+    token_file = tmp_path / "google-token.json"
+    if contents is not None:
+        token_file.write_text(contents)
+    config = GmailScanConfig(token_file, "http://unused/token", "http://unused/gmail", parties.mailbox, None, None)
+    runner = ScanRunner(database, config)  # the production client factory, reading the real file
+
+    scan = runner.start_scan("gmail", requested_by="airflow:test-run")
+    runner.wait_for_scan(scan.scan_id, timeout=30)
+
+    failed = scan_row(db, scan.scan_id)
+    assert (failed.status, failed.error_code) == ("failed", "auth_required")  # not a retryable internal_error
+    assert cause in failed.error_summary and str(tmp_path) not in failed.error_summary
+    runner.shutdown()
