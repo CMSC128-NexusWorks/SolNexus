@@ -24,12 +24,19 @@ def test_a_finished_scan_cannot_be_moved_back(db, account):
     scan_records.mark_running(db, scan.scan_id)
     scan_records.mark_failed(db, scan.scan_id, "interrupted", "restart")
 
-    scan_records.mark_succeeded(db, scan.scan_id, "full", {"inserted": 1})  # late success from a dead thread
-    scan_records.mark_running(db, scan.scan_id)
+    late_success = scan_records.mark_succeeded(db, scan.scan_id, "full", {"inserted": 1})  # from a dead thread
+    restarted = scan_records.mark_running(db, scan.scan_id)
 
-    assert (
-        scan_records.get_scan(db, scan.scan_id).status == "failed"
-    )  # transitions only move forward from the right state
+    # Transitions only move forward from the right state, and the caller learns that they were refused.
+    assert scan_records.get_scan(db, scan.scan_id).status == "failed"
+    assert (late_success, restarted) == (False, False)
+
+
+def test_transitions_from_the_right_state_report_that_they_moved(db, account):
+    scan = scan_records.create_scan(db, "gmail", account, "airflow:test-run")
+
+    assert scan_records.mark_running(db, scan.scan_id) is True
+    assert scan_records.mark_succeeded(db, scan.scan_id, "full", {"inserted": 1}) is True
 
 
 def test_recent_scans_are_listed_newest_first(db, account):

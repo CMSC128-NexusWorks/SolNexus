@@ -221,7 +221,11 @@ class ScanRunner:
         """The background job. Records success or failure on the scan row; never lets an exception escape."""
         try:
             with self._database.connection() as conn:
-                scan_records.mark_running(conn, scan_id)
+                if not scan_records.mark_running(conn, scan_id):
+                    # Its row already has an outcome (recovery by another master, or an operator failed it).
+                    # Running anyway would ingest and advance the checkpoint behind a row that says otherwise.
+                    log.warning("Scan %s is no longer queued; not running it", scan_id)
+                    return
                 client = self._build_gmail_client()
                 reached = canonical_address(client.get_profile()["emailAddress"])
                 if reached != self._gmail.account:
@@ -234,7 +238,13 @@ class ScanRunner:
                     job_run_id=f"scan:{scan_id}",
                 )
                 counts = {key: value for key, value in summary.items() if key != "mode"}
-                scan_records.mark_succeeded(conn, scan_id, str(summary["mode"]), counts)
+                recorded = scan_records.mark_succeeded(conn, scan_id, str(summary["mode"]), counts)
+            if not recorded:
+                # The row was failed while the sync ran (e.g. marked interrupted at shutdown). Its stored pages are
+                # safe (bronze ignores replays) and the next scan finds nothing new, but say so: the row now
+                # understates what this scan ingested.
+                log.warning("Scan %s finished after its row was given another outcome; kept it (%s)", scan_id, summary)
+                return
             log.info("Scan %s succeeded (%s)", scan_id, summary)
         except Exception as exc:  # noqa: BLE001 - every failure must land on the scan row, see the module docstring
             self._record_failure(scan_id, exc)

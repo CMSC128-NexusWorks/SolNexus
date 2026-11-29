@@ -234,3 +234,18 @@ def test_an_unusable_token_file_needs_a_person(tmp_path, database, db, mailbox, 
     assert (failed.status, failed.error_code) == ("failed", "auth_required")  # not a retryable internal_error
     assert cause in failed.error_summary and str(tmp_path) not in failed.error_summary
     runner.shutdown()
+
+
+def test_a_scan_whose_row_was_already_failed_is_not_run(database, db, mailbox, parties):
+    # E.g. a second master's startup recovery, or an operator, failed the row before this thread picked it up.
+    calls = []
+    runner = make_runner(database, parties.mailbox, lambda _config: calls.append("client") or mailbox)
+    scan = scan_records.create_scan(db, "gmail", parties.mailbox, "airflow:test-run")
+    scan_records.mark_failed(db, scan.scan_id, "interrupted", "failed by someone else")
+
+    runner._run_gmail_scan(scan.scan_id)  # the background job, run inline
+
+    row = scan_row(db, scan.scan_id)
+    assert calls == [] and mailbox.fetched == []  # never touched Google, never stored mail
+    assert (row.status, row.error_summary) == ("failed", "failed by someone else")  # its outcome stands
+    runner.shutdown()

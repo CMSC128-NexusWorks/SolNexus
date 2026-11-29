@@ -142,12 +142,15 @@ def list_recent_scans(conn: Connection, source: ScanSource | None, limit: int) -
     return [_row_to_record(row) for row in rows]
 
 
-def mark_running(conn: Connection, scan_id: str) -> None:
-    _update_from_status(conn, scan_id, "queued", "status = 'running', started_at = now()")
+def mark_running(conn: Connection, scan_id: str) -> bool:
+    """Queued -> running. False if the scan was no longer queued (already failed by recovery or by hand): the
+    caller must then not run it, or it would ingest under a row that already reports another outcome."""
+    return _update_from_status(conn, scan_id, "queued", "status = 'running', started_at = now()")
 
 
-def mark_succeeded(conn: Connection, scan_id: str, mode: str, counts: dict[str, Any]) -> None:
-    _update_from_status(
+def mark_succeeded(conn: Connection, scan_id: str, mode: str, counts: dict[str, Any]) -> bool:
+    """Running -> succeeded. False if the scan had already been given another outcome, which is then kept."""
+    return _update_from_status(
         conn,
         scan_id,
         "running",
@@ -193,12 +196,15 @@ def fail_interrupted_scans(conn: Connection) -> int:
 
 def _update_from_status(
     conn: Connection, scan_id: str, expected_status: ScanStatus, assignments: str, params: tuple = ()
-) -> None:
+) -> bool:
     """Move a scan on only from the status it should be in, so a late or repeated update cannot undo a transition
-    (e.g. a scan already failed as interrupted is never turned back into succeeded)."""
+    (e.g. a scan already failed as interrupted is never turned back into succeeded). Returns whether it moved:
+    a refused transition is not an error here, but the caller has to know it happened."""
     with conn.cursor() as cur:
         cur.execute(
             f"UPDATE app.ingestion_scans SET {assignments} WHERE scan_id = %s AND status = %s",
             (*params, scan_id, expected_status),
         )
+        moved = cur.rowcount == 1
     conn.commit()
+    return moved
