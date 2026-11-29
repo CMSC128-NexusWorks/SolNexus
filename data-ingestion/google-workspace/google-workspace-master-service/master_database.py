@@ -46,11 +46,16 @@ class MasterDatabase:
         self._slots = threading.BoundedSemaphore(pool_size)
         self._wait_seconds = wait_seconds
         self._pool: ThreadedConnectionPool | None = None
+        # Set by close(). A scan thread still finishing at shutdown must not quietly build a fresh pool that nobody
+        # will ever close; it gets DatabaseUnavailable instead.
+        self._closed = False
         # Guards creating the pool once, even if the first requests arrive on several threads together.
         self._pool_lock = threading.Lock()
 
     def _get_pool(self) -> ThreadedConnectionPool:
         with self._pool_lock:
+            if self._closed:
+                raise DatabaseUnavailable("PoolClosed")
             if self._pool is None:
                 # minconn=0 opens nothing yet; connections are made on first use, up to pool_size.
                 self._pool = ThreadedConnectionPool(0, self._pool_size, self._database_url, connect_timeout=5)
@@ -96,8 +101,9 @@ class MasterDatabase:
             raise DatabaseUnavailable(type(exc).__name__) from exc
 
     def close(self) -> None:
-        """Close every pooled connection (at shutdown)."""
+        """Close every pooled connection (at shutdown), including ones still borrowed; no new pool after this."""
         with self._pool_lock:
+            self._closed = True
             if self._pool is not None:
                 self._pool.closeall()
                 self._pool = None

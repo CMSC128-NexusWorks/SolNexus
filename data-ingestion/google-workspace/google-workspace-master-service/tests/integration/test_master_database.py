@@ -82,3 +82,12 @@ def test_a_pool_that_stays_busy_is_reported_unavailable_after_the_wait(database_
                 database.check_reachable()
     finally:
         database.close()
+
+
+def test_a_closed_database_refuses_to_build_a_new_pool():
+    # No server needed: the refusal happens before any connection is attempted.
+    database = MasterDatabase("postgresql://nobody:secret@127.0.0.1:1/none", pool_size=1)
+    database.close()
+
+    with pytest.raises(DatabaseUnavailable, match="PoolClosed"), database.connection():
+        pass

@@ -109,7 +109,8 @@ def build_master_app(settings: MasterSettings, database: ReachableDatabase, scan
             # reads or starts any scan, so a dead process's leftover scans cannot block the account.
             log.warning("Could not check for interrupted scans at startup (database unavailable); will retry")
         yield
-        # On shutdown, stop taking scan work, then give pooled connections back to Postgres.
+        # On shutdown: stop taking scan work, let running scans finish briefly and mark the rest interrupted (the
+        # pool must still be open for that), then give pooled connections back to Postgres for good.
         scans.shutdown()
         database.close()
 

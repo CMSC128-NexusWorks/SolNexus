@@ -186,3 +186,26 @@ def test_polling_a_dead_processes_scan_after_a_failed_recovery_sees_it_failed(da
 
     assert (polled.status, polled.error_code) == ("failed", "interrupted")
     runner.shutdown()
+
+
+def test_shutdown_marks_a_still_running_scan_interrupted_and_never_reopens_the_pool(database, db, mailbox, parties):
+    release = threading.Event()
+
+    class SlowMailbox(FakeMailbox):
+        def get_profile(self):
+            release.wait(timeout=30)  # a long sync, still running when the master is told to stop
+            return super().get_profile()
+
+    runner = make_runner(database, parties.mailbox, lambda _config: SlowMailbox(parties.mailbox))
+    scan = runner.start_scan("gmail", requested_by="airflow:during-a-restart")
+
+    runner.shutdown(wait_seconds=0.2)  # what the lifespan does, before closing the pool
+    database.close()
+    release.set()  # the scan thread carries on into the closed pool
+    runner.wait_for_scan(scan.scan_id, timeout=30)
+
+    row = scan_row(db, scan.scan_id)
+    assert (row.status, row.error_code) == ("failed", "interrupted")  # not internal_error from the closed pool
+    assert row.error_summary == "the master shut down while this scan was in progress"
+    with pytest.raises(DatabaseUnavailable, match="PoolClosed"), database.connection():
+        pass  # the thread's failure handling could not have built a new, never-closed pool either

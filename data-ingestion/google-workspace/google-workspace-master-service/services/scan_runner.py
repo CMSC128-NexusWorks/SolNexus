@@ -20,7 +20,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +43,9 @@ from services.scan_records import ScanErrorCode, ScanRecord, ScanSource
 log = logging.getLogger(__name__)
 
 ERROR_SUMMARY_MAX = 300
+# Grace period for running scans at shutdown. Short enough to fit, with marking the rest, inside Docker's default
+# 10 s stop timeout before it sends SIGKILL.
+SHUTDOWN_WAIT_SECONDS = 5.0
 # A single- or double-quoted span: the usual way exception messages quote the value they choke on.
 _QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 
@@ -184,9 +187,30 @@ class ScanRunner:
         if future is not None:
             future.result(timeout=timeout)
 
-    def shutdown(self) -> None:
-        """Stop taking work. Scans still running are abandoned; the next start marks them interrupted."""
+    def shutdown(self, wait_seconds: float = SHUTDOWN_WAIT_SECONDS) -> None:
+        """Stop taking work, give running scans a short grace period, and mark the rest interrupted.
+
+        Called before the database pool closes. Queued scans are cancelled. Running scans get wait_seconds to
+        finish; any still running after that is marked failed as "interrupted" (retryable) now, while the pool is
+        still open, so its row is final and correct before the process exits. Its thread then fails on the closed
+        pool, and the forward-only transitions keep the "interrupted" outcome. If marking fails too (database
+        down), the next start's recovery marks those scans instead.
+        """
+        pending = dict(self._futures)  # before cancelling: cancelled futures count as done
         self._executor.shutdown(wait=False, cancel_futures=True)
+        _done, still_running = wait(pending.values(), timeout=wait_seconds)
+        unfinished = [scan_id for scan_id, future in pending.items() if future in still_running or future.cancelled()]
+        if not unfinished:
+            return
+        try:
+            with self._database.connection() as conn:
+                for scan_id in unfinished:
+                    scan_records.mark_failed(
+                        conn, scan_id, "interrupted", "the master shut down while this scan was in progress"
+                    )
+            log.warning("Marked %d unfinished scan(s) interrupted at shutdown", len(unfinished))
+        except Exception:  # noqa: BLE001 - shutdown must go on; startup recovery is the fallback
+            log.exception("Could not mark %d unfinished scan(s) at shutdown; the next start will", len(unfinished))
 
     def _run_gmail_scan(self, scan_id: str) -> None:
         """The background job. Records success or failure on the scan row; never lets an exception escape."""
