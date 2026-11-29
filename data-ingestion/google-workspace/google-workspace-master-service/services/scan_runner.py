@@ -1,0 +1,194 @@
+"""Runs scans in the background and records their outcome in app.ingestion_scans.
+
+Starting a scan is fast and synchronous: a queued row is inserted (or ActiveScanExists is raised) and the work is
+handed to a small thread pool, so the HTTP request that asked for it returns at once with a scan_id to poll.
+The background job then:
+
+1. marks the scan running,
+2. checks the token file's account is the configured one (a wrong token file must not ingest another mailbox),
+3. runs the existing Gmail sync (fetch, parse, store to bronze, advance the checkpoint page by page),
+4. marks it succeeded with the sync's counts, or failed with an error_code from a fixed vocabulary and a
+   redacted summary.
+
+Every failure is recorded, never raised into the void: a background thread has nobody to report to except the
+scan row that Airflow is polling.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+import psycopg2
+
+from services import scan_records
+from services.gmail_client import GmailClient
+from services.gmail_parsing import canonical_address
+from services.gmail_sync import SyncSettings, sync_mailbox
+from services.google_api import (
+    GoogleAuthError,
+    GooglePolicyError,
+    GoogleQuotaExhausted,
+    GoogleRetriesExhausted,
+)
+from services.scan_records import ScanErrorCode, ScanRecord, ScanSource
+
+log = logging.getLogger(__name__)
+
+ERROR_SUMMARY_MAX = 300
+# A single- or double-quoted span: the usual way exception messages quote the value they choke on.
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+
+
+class AccountMismatch(Exception):
+    """The token file reaches a different mailbox than the one this master is configured for."""
+
+
+class ScanSourceNotImplemented(Exception):
+    """A source the API knows about but cannot scan yet (Calendar, until SNX-72)."""
+
+
+@dataclass(frozen=True)
+class GmailScanConfig:
+    """Everything a Gmail scan needs, passed in so the runner does not depend on how the master is configured."""
+
+    token_file: Path
+    token_uri: str
+    api_root: str
+    account: str
+    label_id: str | None
+    backfill_query: str | None
+
+
+class ConnectionSource(Protocol):
+    """What the runner needs from the database: a pooled connection as a context manager (MasterDatabase)."""
+
+    def connection(self) -> AbstractContextManager[Any]: ...
+
+
+def error_code_for(exc: BaseException) -> ScanErrorCode:
+    """Which of the fixed error codes describes this failure. Airflow decides "retry or alert" from it."""
+    if isinstance(exc, GoogleAuthError):
+        return "auth_required"  # consent revoked or expired: a person must re-authorize
+    if isinstance(exc, GooglePolicyError):
+        return "permission_denied"  # admin policy, missing scope, bad request: a person must act
+    if isinstance(exc, GoogleQuotaExhausted):
+        return "quota_exhausted"  # daily quota: clears with time
+    if isinstance(exc, GoogleRetriesExhausted):
+        return "retries_exhausted"  # a transient failure outlasted the backoff: retry later
+    if isinstance(exc, AccountMismatch):
+        return "account_mismatch"  # wrong token file: a person must fix the configuration
+    return "internal_error"
+
+
+def summarize_scan_error(exc: BaseException) -> str:
+    """A one-line summary safe to store and show: never message content, addresses or tokens.
+
+    A PostgreSQL error keeps only its class, SQLSTATE and constraint (its message can quote the rejected value).
+    Anything else keeps its class and first line with quoted text masked. Google errors are written with status
+    codes and reasons only, so they read as they are.
+    """
+    name = type(exc).__name__
+    if isinstance(exc, psycopg2.Error):
+        parts = [f"SQLSTATE {exc.pgcode}"] if exc.pgcode else []
+        constraint = getattr(getattr(exc, "diag", None), "constraint_name", None)
+        if constraint:
+            parts.append(f"constraint {constraint}")
+        return f"{name} ({', '.join(parts)})" if parts else name
+    first_line = (str(exc).strip().splitlines() or [""])[0]
+    first_line = _QUOTED.sub("<redacted>", first_line)
+    return (f"{name}: {first_line}" if first_line else name)[:ERROR_SUMMARY_MAX]
+
+
+class ScanRunner:
+    """Starts scans and runs them on a bounded thread pool. One instance per master process."""
+
+    def __init__(
+        self,
+        database: ConnectionSource,
+        gmail: GmailScanConfig,
+        max_concurrent_scans: int = 2,
+        gmail_client_factory: Callable[[GmailScanConfig], Any] | None = None,
+        sync: Callable[..., dict[str, Any]] = sync_mailbox,
+    ) -> None:
+        self._database = database
+        self._gmail = gmail
+        # Injectable so tests can run real scans against an in-memory Gmail instead of Google.
+        self._gmail_client_factory = gmail_client_factory or _gmail_client_from_config
+        self._sync = sync
+        # Bounded: at most this many scans run at once; more requests queue in the pool, not in Postgres.
+        self._executor = ThreadPoolExecutor(max_workers=max_concurrent_scans, thread_name_prefix="scan")
+        self._futures: dict[str, Future[None]] = {}
+
+    def recover_interrupted_scans(self) -> int:
+        """Mark scans a previous master process left queued or running as failed (interrupted). Run at startup."""
+        with self._database.connection() as conn:
+            failed = scan_records.fail_interrupted_scans(conn)
+        if failed:
+            log.warning("Marked %d scan(s) interrupted by a master restart as failed", failed)
+        return failed
+
+    def start_scan(self, source: ScanSource, requested_by: str) -> ScanRecord:
+        """Record a queued scan and start it in the background. Raises ActiveScanExists or ScanSourceNotImplemented."""
+        if source != "gmail":
+            raise ScanSourceNotImplemented(f"{source} scans are not available yet")
+        with self._database.connection() as conn:
+            record = scan_records.create_scan(conn, source, self._gmail.account, requested_by)
+        self._futures[record.scan_id] = self._executor.submit(self._run_gmail_scan, record.scan_id)
+        log.info("Scan %s queued (source=%s)", record.scan_id, source)
+        return record
+
+    def wait_for_scan(self, scan_id: str, timeout: float | None = None) -> None:
+        """Block until a scan this process started has finished (for tests and an orderly shutdown)."""
+        future = self._futures.get(scan_id)
+        if future is not None:
+            future.result(timeout=timeout)
+
+    def shutdown(self) -> None:
+        """Stop taking work. Scans still running are abandoned; the next start marks them interrupted."""
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def _run_gmail_scan(self, scan_id: str) -> None:
+        """The background job. Records success or failure on the scan row; never lets an exception escape."""
+        try:
+            with self._database.connection() as conn:
+                scan_records.mark_running(conn, scan_id)
+                client = self._gmail_client_factory(self._gmail)
+                reached = canonical_address(client.get_profile()["emailAddress"])
+                if reached != self._gmail.account:
+                    # Addresses stay out of the summary (it reaches the dashboard); the log names neither either.
+                    raise AccountMismatch("the token file reaches a different mailbox than GOOGLE_ACCOUNT_EMAIL")
+                summary = self._sync(
+                    client,
+                    conn,
+                    SyncSettings(label_id=self._gmail.label_id, backfill_query=self._gmail.backfill_query),
+                    job_run_id=f"scan:{scan_id}",
+                )
+                counts = {key: value for key, value in summary.items() if key != "mode"}
+                scan_records.mark_succeeded(conn, scan_id, str(summary["mode"]), counts)
+            log.info("Scan %s succeeded (%s)", scan_id, summary)
+        except Exception as exc:  # noqa: BLE001 - every failure must land on the scan row, see the module docstring
+            self._record_failure(scan_id, exc)
+
+    def _record_failure(self, scan_id: str, exc: Exception) -> None:
+        code = error_code_for(exc)
+        log.warning("Scan %s failed (%s: %s)", scan_id, code, type(exc).__name__)
+        if code == "internal_error":
+            log.exception("Scan %s hit an unexpected error", scan_id)
+        try:
+            # A fresh connection: the scan's own may be the thing that broke.
+            with self._database.connection() as conn:
+                scan_records.mark_failed(conn, scan_id, code, summarize_scan_error(exc))
+        except Exception:  # noqa: BLE001 - nothing else can record it; the next startup marks it interrupted
+            log.exception("Scan %s failed and its failure could not be recorded", scan_id)
+
+
+def _gmail_client_from_config(config: GmailScanConfig) -> GmailClient:
+    """The production client: the token file plus Google's (or the mock's) two addresses."""
+    return GmailClient.from_token_file(str(config.token_file), token_uri=config.token_uri, api_root=config.api_root)

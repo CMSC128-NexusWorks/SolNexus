@@ -1,0 +1,143 @@
+"""The scan runner end to end against a real PostgreSQL, with an in-memory Gmail in place of Google.
+
+Integration: needs SOLNEXUS_TEST_DATABASE_URL. Each test uses its own mailbox (the `parties` fixture), so its
+scan rows and bronze rows never meet another test's.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from pathlib import Path
+
+import pytest
+
+from master_database import MasterDatabase
+from services import scan_records
+from services.google_api import GoogleAuthError
+from services.scan_records import ActiveScanExists
+from services.scan_runner import GmailScanConfig, ScanRunner, ScanSourceNotImplemented
+from tests.fake_gmail import FakeMailbox
+from tests.gmail_messages import inbound
+
+
+@pytest.fixture
+def database(db):
+    """A real connection pool. Depends on `db` so it skips (rather than errors) without a test database."""
+    database = MasterDatabase(os.environ["SOLNEXUS_TEST_DATABASE_URL"], pool_size=4)
+    yield database
+    database.close()
+
+
+@pytest.fixture
+def mailbox(db, parties) -> FakeMailbox:
+    """A mailbox with one inbound message, at the test's own address; its scan rows are removed afterwards."""
+    box = FakeMailbox(parties.mailbox)
+    box.add(inbound("m1", sender=parties.lead, mailbox=parties.mailbox))
+    yield box
+    with db.cursor() as cur:
+        cur.execute("DELETE FROM app.ingestion_scans WHERE source_account_id = %s", (parties.mailbox,))
+    db.commit()
+
+
+def make_runner(database, account: str, client_factory) -> ScanRunner:
+    config = GmailScanConfig(
+        token_file=Path("/unused"),
+        token_uri="http://unused/token",
+        api_root="http://unused/gmail",
+        account=account,
+        label_id=None,
+        backfill_query=None,
+    )
+    return ScanRunner(database, config, max_concurrent_scans=2, gmail_client_factory=client_factory)
+
+
+def scan_row(db, scan_id: str) -> scan_records.ScanRecord:
+    return scan_records.get_scan(db, scan_id)
+
+
+def test_a_scan_runs_in_the_background_and_records_success(database, db, mailbox, parties):
+    runner = make_runner(database, parties.mailbox, lambda _config: mailbox)
+
+    queued = runner.start_scan("gmail", requested_by="airflow:test-run")
+    runner.wait_for_scan(queued.scan_id, timeout=30)
+
+    assert queued.status == "queued"  # returned at once, before the work ran
+    finished = scan_row(db, queued.scan_id)
+    assert finished.status == "succeeded" and finished.mode == "full"
+    assert finished.counts["inserted"] == 1 and "mode" not in finished.counts
+    assert finished.started_at and finished.finished_at and finished.error_code is None
+    runner.shutdown()
+
+
+def test_a_second_scan_while_one_is_active_is_refused_with_the_active_one(database, db, mailbox, parties):
+    release = threading.Event()
+
+    class SlowMailbox(FakeMailbox):
+        def get_profile(self):
+            release.wait(timeout=30)  # hold the first scan in "running"
+            return super().get_profile()
+
+    slow = SlowMailbox(parties.mailbox)
+    runner = make_runner(database, parties.mailbox, lambda _config: slow)
+    first = runner.start_scan("gmail", requested_by="airflow:run-1")
+
+    with pytest.raises(ActiveScanExists) as exc_info:
+        runner.start_scan("gmail", requested_by="airflow:run-2")
+
+    release.set()
+    runner.wait_for_scan(first.scan_id, timeout=30)
+    assert exc_info.value.existing.scan_id == first.scan_id
+    assert scan_row(db, first.scan_id).status == "succeeded"
+    runner.shutdown()
+
+
+def test_a_wrong_token_file_fails_the_scan_as_account_mismatch_without_storing_mail(database, db, mailbox, parties):
+    other = FakeMailbox("someone-else@soltech.example.test")
+    runner = make_runner(database, parties.mailbox, lambda _config: other)
+
+    scan = runner.start_scan("gmail", requested_by="airflow:test-run")
+    runner.wait_for_scan(scan.scan_id, timeout=30)
+
+    failed = scan_row(db, scan.scan_id)
+    assert failed.status == "failed" and failed.error_code == "account_mismatch"
+    assert "someone-else" not in failed.error_summary and parties.mailbox not in failed.error_summary
+    runner.shutdown()
+
+
+def test_google_failures_are_recorded_with_their_error_code(database, db, mailbox, parties):
+    class RevokedMailbox(FakeMailbox):
+        def get_profile(self):
+            raise GoogleAuthError("OAuth refresh failed; re-authorize the account")
+
+    runner = make_runner(database, parties.mailbox, lambda _config: RevokedMailbox(parties.mailbox))
+
+    scan = runner.start_scan("gmail", requested_by="airflow:test-run")
+    runner.wait_for_scan(scan.scan_id, timeout=30)
+
+    failed = scan_row(db, scan.scan_id)
+    assert (failed.status, failed.error_code) == ("failed", "auth_required")
+    assert failed.error_summary == "GoogleAuthError: OAuth refresh failed; re-authorize the account"
+    runner.shutdown()
+
+
+def test_calendar_scans_are_not_available_yet(database, parties):
+    runner = make_runner(database, parties.mailbox, lambda _config: None)
+
+    with pytest.raises(ScanSourceNotImplemented):
+        runner.start_scan("google_calendar", requested_by="airflow:test-run")
+    runner.shutdown()
+
+
+def test_startup_recovery_fails_scans_a_dead_process_left_behind(database, db, mailbox, parties):
+    leftover = scan_records.create_scan(db, "gmail", parties.mailbox, "airflow:before-the-crash")
+    scan_records.mark_running(db, leftover.scan_id)
+    runner = make_runner(database, parties.mailbox, lambda _config: mailbox)
+
+    recovered = runner.recover_interrupted_scans()
+
+    failed = scan_row(db, leftover.scan_id)
+    assert recovered >= 1 and (failed.status, failed.error_code) == ("failed", "interrupted")
+    # The account is free again: a new scan can start.
+    runner.wait_for_scan(runner.start_scan("gmail", requested_by="airflow:after").scan_id, timeout=30)
+    runner.shutdown()
