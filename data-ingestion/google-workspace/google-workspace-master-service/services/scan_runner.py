@@ -144,6 +144,16 @@ class ScanRunner:
         log.info("Scan %s queued (source=%s)", record.scan_id, source)
         return record
 
+    def get_scan(self, scan_id: str) -> ScanRecord | None:
+        """One scan's current row, for status polling."""
+        with self._database.connection() as conn:
+            return scan_records.get_scan(conn, scan_id)
+
+    def list_recent_scans(self, source: ScanSource | None, limit: int) -> list[ScanRecord]:
+        """Recent scans, newest first, optionally for one source."""
+        with self._database.connection() as conn:
+            return scan_records.list_recent_scans(conn, source, limit)
+
     def wait_for_scan(self, scan_id: str, timeout: float | None = None) -> None:
         """Block until a scan this process started has finished (for tests and an orderly shutdown)."""
         future = self._futures.get(scan_id)
