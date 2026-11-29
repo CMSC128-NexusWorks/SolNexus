@@ -13,6 +13,9 @@ Routes:
                          naming the failing checks (never their secret details).
 - /api/scans             start and poll scans, behind Airflow's bearer token (scan_api).
 
+The OpenAPI document of these routes is the machine-readable contract, exported to
+data-ingestion/google-workspace/contracts/master-api.openapi.json (export_openapi.py) and checked by a test.
+
 Every error uses one envelope, {"success": false, "error": CODE, "message": ..., "status": N}, with no stack trace.
 """
 

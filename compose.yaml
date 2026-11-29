@@ -140,6 +140,9 @@ services:
       PIP_ROOT_USER_ACTION: ignore
     volumes:
       - ./data-ingestion/google-workspace/google-workspace-master-service:/app:ro
+      # The committed API contract, which a unit test compares with the code (it lives beside the service, in
+      # data-ingestion/google-workspace/contracts, so /app/../contracts is /contracts here).
+      - ./data-ingestion/google-workspace/contracts:/contracts:ro
     # Read-only mount, so pytest's cache is disabled. Arguments after the service name reach pytest.
     entrypoint:
       - bash
