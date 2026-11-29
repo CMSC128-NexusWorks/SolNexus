@@ -8,43 +8,41 @@ Two DAGs run the Phase 1 pipeline (SNX-33):
 
 | DAG | Schedule (Asia/Manila) | Does |
 |---|---|---|
-| `ingest_email` | Hourly at :00 (`GMAIL_SYNC_SCHEDULE`) | Copies the connected Gmail mailbox into `bronze.raw_messages` (SNX-32). It opens an unknown-name inquiry for each inbound first contact, and it never links a message to a clinic without a staff-confirmed source identity |
+| `ingest_email` | Hourly at :00 (`GMAIL_SYNC_SCHEDULE`) | Asks the Google Workspace master for a Gmail scan over HTTP and waits for it (SNX-70). The scan copies the mailbox into `bronze.raw_messages` (SNX-32), opens an unknown-name inquiry for each inbound first contact, and never links a message to a clinic without a staff-confirmed source identity |
 | `transform_bronze_to_silver` | After every successful `ingest_email` run, plus hourly at :30 (`SILVER_REFRESH_SCHEDULE`) | `build_silver` runs `dbt build` into `silver_build`. `publish_silver` swaps it in as `silver` and records the publication |
 
-Each DAG allows one active run at a time. The hourly silver run keeps spreadsheet imports and staff edits flowing into silver while Gmail is down. Both schedules are the contract's proposed defaults and still need team approval. The DAGs only wire code to Airflow. The Gmail connector lives in the Google Workspace master ([data-ingestion/google-workspace](../data-ingestion/google-workspace/README.md)); until the master has its scan API, `ingest_email` imports the master's `services` package through a read-only mount (SNX-67).
+Each DAG allows one active run at a time. The hourly silver run keeps spreadsheet imports and staff edits flowing into silver while Gmail is down. Both schedules are the contract's proposed defaults and still need team approval. The DAGs only orchestrate. The Gmail connector is a separate service, the [Google Workspace master](../data-ingestion/google-workspace/google-workspace-master-service/README.md): it holds the Google token and writes bronze, and Airflow calls its scan API without importing its code or seeing Google credentials.
 
 | Module (`include/solnexus_ingest/`) | Job |
 |---|---|
 | `core/runs.py` | Run status in `app.pipeline_runs`: `running` at task start, `retrying` / `failed` from task callbacks, `succeeded` with the work |
 | `core/orchestration.py` | Names the DAGs share: warehouse connection, the `GMAIL_BRONZE` dataset, the schedule timezone |
+| `master_scans.py` | Client for the master's scan API: start or adopt a scan, poll it, and turn the outcome into "retry later" or "needs an operator" |
 | `silver.py` | `dbt build` into `silver_build`, then the atomic schema swap and publication record |
-
-| Connector module (`google-workspace-master-service/services/`) | Job |
-|---|---|
-| `google_api.py` | OAuth session, bounded backoff and error classification shared by every Google client |
-| `gmail_client.py` | Read-only Gmail REST calls |
-| `gmail_parsing.py` | Gmail `format=raw` message → `MessageEnvelope` (direction, participant, times) |
-| `gmail_sync.py` | Full or incremental listing, page by page, with the checkpoint saved after the last page |
-| `message_store.py` | Bronze insert with replay protection, initial resolution, inquiry, checkpoint, all in one transaction per page |
-| `message_resolution.py` | Identity-contract rules for `linked` / `needs_review` and when to open an inquiry |
-| `checkpoints.py` | The cursor each source resumes from, in `app.ingestion_checkpoints` |
 
 ## How a run works
 
-1. Read the mailbox profile: its address (used as `source_account_id`) and its current `historyId`.
-2. **No checkpoint:** list messages matching `GMAIL_BACKFILL_QUERY`. **Checkpoint:** list only messages added since that `historyId`.
-3. For each page, skip IDs that bronze already holds, fetch the rest (`format=raw`), skip drafts, spam, trash and chats, and store the page in one transaction.
-4. The last page's transaction also saves the new checkpoint. If a run fails midway, the next run starts from the old checkpoint. Pages that were already stored are recognised and skipped.
+1. `sync_gmail` marks the run `running` in `app.pipeline_runs`.
+2. It starts a scan: `POST /api/scans` with `requested_by = airflow:ingest_email:<run_id>`. Because the key is the run
+   ID, not the try, a retry whose scan is still running gets that scan back and keeps waiting. It never starts a second one.
+3. It polls `GET /api/scans/{scan_id}` every 5 seconds. A failed poll (network blip, master restarting) is logged and
+   polling continues, because the scan keeps running in the master. After 25 minutes, below the task's 30-minute
+   timeout, it stops with "still running", and the retry adopts the scan.
+4. **Succeeded:** record the counts, mark the run `succeeded` and emit `GMAIL_BRONZE`, which starts silver.
+   **Failed:** the master's `retryable` flag decides. True (quota, exhausted backoff, an interrupted scan) leaves it
+   to Airflow's retries. False (revoked consent, admin policy, wrong account) fails at once with `AirflowFailException`.
 
-`raw_payload_bytes` holds the message's RFC 822 bytes, which Gmail never changes. If a stored message comes back with different bytes, the first copy is kept and the new copy goes to `bronze.raw_message_discrepancies`.
+What a Gmail scan does inside the master (checkpoints, full and incremental sync, replay protection):
+[the master's README](../data-ingestion/google-workspace/google-workspace-master-service/README.md#how-a-gmail-scan-works).
 
 ## Run it
 
-**One-time setup (Linux):** set `AIRFLOW_UID` in `.env` to your user ID (`id -u`). The OAuth files in `.secrets/` are owner-only, and Airflow must run as that owner to read them. They're mounted read-only at `/opt/airflow/secrets`. If Airflow has already run under the old UID, remove its log volume once (`docker compose down` then `docker volume rm solnexus_airflow_logs`) so the new user can write logs.
+**One-time setup (Linux):** set `AIRFLOW_UID` in `.env` to your user ID (`id -u`). Airflow and the master both run as that user: Airflow to write its logs, the master to read the owner-only OAuth files in `.secrets/`, which only the master mounts. If Airflow has already run under the old UID, remove its log volume once (`docker compose down` then `docker volume rm solnexus_airflow_logs`) so the new user can write logs.
 
 1. Authorize the test mailbox once with the SNX-21 probe ([api/spikes/README.md](../api/spikes/README.md)). That creates `.secrets/gmail-token.json`.
-2. Apply migrations: `docker compose run --rm --no-deps api alembic upgrade head`.
-3. Start Airflow (`docker compose up -d`). New DAGs start **paused** (`DAGS_ARE_PAUSED_AT_CREATION`), so nothing runs until you choose to start it. Unpause both DAGs in the UI at `localhost:8080`, or:
+2. Set `GOOGLE_WORKSPACE_MASTER_API_TOKEN` and `GOOGLE_ACCOUNT_EMAIL` in `.env` (see `.env.example`).
+3. Apply migrations: `docker compose run --rm --no-deps api alembic upgrade head`.
+4. Start the stack (`docker compose up -d`): Airflow and the master. Check the master with `curl http://127.0.0.1:18100/api/health/ready`. New DAGs start **paused** (`DAGS_ARE_PAUSED_AT_CREATION`), so nothing runs until you choose to start it. Unpause both DAGs in the UI at `localhost:8080`, or:
 
    ```bash
    docker compose exec airflow-scheduler airflow dags unpause ingest_email
@@ -58,12 +56,19 @@ Each DAG allows one active run at a time. The hourly silver run keeps spreadshee
    docker compose run --rm airflow-scheduler airflow dags test transform_bronze_to_silver
    ```
 
-The task's return value (shown in XCom and the log) contains counts only: `mode`, `pages`, `inserted`, `already_stored`, `duplicate`, `discrepancy`, `quarantined`, `inquiries_opened`, `skipped_by_label`, `deleted_before_fetch`.
+   Use `airflow dags test`, not `airflow tasks test`. The latter runs the task with try number 0, which
+   `app.pipeline_runs` rejects (`attempt` starts at 1), so the run can't be recorded.
 
-| Setting (`.env`) | Default | Meaning |
-|---|---|---|
-| `GMAIL_LABEL_ID` | empty | Gmail label ID that marks lead mail; applies to every run. Empty means the whole mailbox |
-| `GMAIL_BACKFILL_QUERY` | `newer_than:30d` | Gmail search that limits the first sync and any recovery resync |
+The task's return value (shown in XCom and the log) is the master's `scan_id` plus counts only: `mode`, `pages`, `inserted`, `already_stored`, `duplicate`, `discrepancy`, `quarantined`, `inquiries_opened`, `skipped_by_label`, `deleted_before_fetch`. The `scan_id` finds the same scan in `app.ingestion_scans` and in the master's log.
+
+| Setting (`.env`) | Default | Read by | Meaning |
+|---|---|---|---|
+| `GOOGLE_WORKSPACE_MASTER_API_TOKEN` | placeholder in `.env.example` | Airflow and the master | The bearer token Airflow presents to the scan API. Compose gives both the same value |
+| `GOOGLE_WORKSPACE_MASTER_URL` | `http://google-workspace-master:8000` (set in `compose.yaml`) | Airflow | Where the master is |
+| `GMAIL_LABEL_ID` | empty | the master | Gmail label ID that marks lead mail; applies to every scan. Empty means the whole mailbox |
+| `GMAIL_BACKFILL_QUERY` | `newer_than:30d` | the master | Gmail search that limits the first sync and any recovery resync |
+
+The master's other settings: [its configuration table](../data-ingestion/google-workspace/google-workspace-master-service/README.md#configuration).
 
 **Choosing what to ingest is still an open decision.** With `GMAIL_LABEL_ID` empty, every sender becomes a "Clinic name unknown" inquiry, including newsletters and notifications. Until the team agrees on a selection rule, for example a Gmail filter that applies a "SolNexus" label, run against a mailbox that holds only synthetic lead conversations.
 
@@ -84,11 +89,16 @@ If a worker is killed mid-task, so that no callback runs, the row can stay `runn
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| Task fails at once with `Gmail needs operator action: OAuth refresh failed` | Consent expired (External/Testing consent lasts 7 days) or was revoked. A temporary outage of Google's token server is retried instead, like a 5xx | Re-authorize with the SNX-21 probe: remove only `.secrets/gmail-token.json`, rerun the probe, then rerun the DAG. Nothing is lost, because the checkpoint was not advanced |
-| Task fails at once with `Gmail refused the request (403 domainPolicy …)` | A Workspace admin policy blocks the app | An admin must allow the app. Retrying won't help |
-| Log shows `Gmail call failed (403 rateLimitExceeded); retry …` | Per-user quota throttling | Nothing to do. The client backs off and retries up to 5 times (1 s growing to a 32 s cap, plus jitter) |
-| Task fails with `Gmail quota used up (403 dailyLimitExceeded)` | The project's daily quota is used up | Nothing to fix. Airflow retries the task, and the next run continues from the checkpoint once the quota resets. If it keeps happening, check the project's quota in Cloud Console |
-| Task fails with `gave up after 5 retries` | Throttling or an outage that lasted longer than the backoff | Airflow retries the task twice, 5 minutes apart. After that, rerun later. Pages already committed are kept |
+| Task fails at once with `Gmail needs operator action: scan … failed and needs operator action (auth_required: …)` | Consent expired (External/Testing consent lasts 7 days) or was revoked | Re-authorize with the SNX-21 probe: remove only `.secrets/gmail-token.json`, rerun the probe, then rerun the DAG. The master reads the token file at each scan, so it needs no restart. Nothing is lost, because the checkpoint was not advanced |
+| Task fails at once with `… (permission_denied: …)` | A Workspace admin policy blocks the app, or a scope is missing | An admin must allow the app. Retrying won't help |
+| Task fails at once with `… (account_mismatch: …)` | The token file belongs to a different mailbox than `GOOGLE_ACCOUNT_EMAIL` | Re-authorize the right account, or correct the setting |
+| Task fails at once with `the master rejected Airflow's token` | Airflow's and the master's API tokens differ | Both come from `GOOGLE_WORKSPACE_MASTER_API_TOKEN`; after changing it, recreate both with `docker compose up -d` |
+| Task fails at once with `set GOOGLE_WORKSPACE_MASTER_URL …` | Airflow is missing the master's address or token | Set them as in `.env.example`, then recreate the Airflow containers |
+| Task retries with `the master is unreachable (ConnectionError)` | The master is not running, often because it stopped at startup over a setting | `docker compose ps google-workspace-master`, then `docker compose logs google-workspace-master`: its startup report names each setting to fix |
+| Task retries with `scan … failed, retry later (quota_exhausted: …)` | The Google project's daily quota is used up | Nothing to fix. Airflow retries, and a later run continues from the checkpoint once the quota resets. If it keeps happening, check the project's quota in Cloud Console |
+| Task retries with `… (retries_exhausted: …)` | Throttling or an outage outlasted the master's backoff (5 tries, 1 s growing to a 32 s cap, plus jitter) | Airflow retries twice, 5 minutes apart. Pages already committed are kept. Throttling lines such as `Gmail call failed (403 rateLimitExceeded); retry …` are in the master's log |
+| Task retries with `another scan is still active on the master` | A manual scan, or one left running by a killed task, holds the mailbox | Nothing to do; a retry starts once it finishes |
+| Task retries with `scan … was still running after 25 min` | An unusually long scan, such as a large first sync | Nothing to do; the retry adopts the same scan and keeps waiting. If it never finishes, check the master's log |
 | Log shows `Stored Gmail historyId expired; running a full resync` and the summary has `mode: full_resync` | The checkpoint is older than Gmail's history retention (about a week) | Nothing to do. The run lists `GMAIL_BACKFILL_QUERY` again, and only messages bronze doesn't have yet are downloaded. Widen the query if the DAG was paused longer than its window |
 | `quarantined` > 0 in the summary | A message couldn't be parsed, or Postgres rejected it. The run skipped it so the checkpoint could move on | Check `reason` in `bronze.quarantined_messages`. After fixing the parser, delete the account's row in `app.ingestion_checkpoints` to force a full resync. The message is then stored normally, and the quarantine row stays as history. Many quarantined messages at once usually means a parser bug, not bad mail |
 | `discrepancy` > 0 in the summary | A message came back with different bytes | Compare the row in `bronze.raw_message_discrepancies` with its `raw_messages` row. The first copy stays the evidence |
@@ -99,9 +109,9 @@ If a worker is killed mid-task, so that no callback runs, the row can stay `runn
 | `publish_silver` fails at once with `StaleBuildError` | `silver_build` is not this run's passing build: another run rebuilt it, or someone ran dbt into it | Not retried. Clear `build_silver` for this run (that reruns both tasks), or just wait for the next run |
 | `app.pipeline_status` shows `silver_publish` succeeded long ago | `transform_bronze_to_silver` is paused, or every run fails | Unpause it, or read `last_run_error_summary` and the task log |
 
-Log lines and errors include status codes, Google's reason, dbt node IDs and counts. They never include tokens, addresses or message content.
+Log lines and errors include status codes, Google's reason, scan IDs, dbt node IDs and counts. They never include tokens, addresses or message content.
 
-**Rerunning safely.** You can clear and rerun any task. `sync_gmail` resumes from the committed checkpoint, and bronze ignores replays. `build_silver` starts from an empty `silver_build`. `publish_silver` swaps in only the build its own run stamped, or changes nothing. Clearing either task on a run that already published does nothing: the run stays `succeeded`, and its publication stays the one recorded. To rebuild silver from scratch, trigger `transform_bronze_to_silver`. Bronze and `app` are never modified by it.
+**Rerunning safely.** You can clear and rerun any task. `sync_gmail` starts (or adopts) a scan that resumes from the committed checkpoint, and bronze ignores replays. `build_silver` starts from an empty `silver_build`. `publish_silver` swaps in only the build its own run stamped, or changes nothing. Clearing either task on a run that already published does nothing: the run stays `succeeded`, and its publication stays the one recorded. To rebuild silver from scratch, trigger `transform_bronze_to_silver`. Bronze and `app` are never modified by it.
 
 ## Tests
 
@@ -116,4 +126,4 @@ SOLNEXUS_TEST_DATABASE_URL="postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@postg
   docker compose --profile test run --rm airflow-tests
 ```
 
-If `SOLNEXUS_TEST_DATABASE_URL` is not set, only the database tests are skipped. Arguments after the service name go to pytest, for example `docker compose --profile test run --rm airflow-tests -k silver`. All test data is synthetic. The Gmail connector's tests moved with it to the Google Workspace master: run them with `docker compose --profile test run --rm google-workspace-master-tests`, against the same database.
+If `SOLNEXUS_TEST_DATABASE_URL` is not set, only the database tests are skipped. Arguments after the service name go to pytest, for example `docker compose --profile test run --rm airflow-tests -k silver`. All test data is synthetic. `test_master_scans.py` drives the scan-API client against a fake master (no network). The Gmail connector's tests moved with it to the Google Workspace master: run them with `docker compose --profile test run --rm google-workspace-master-tests`, against the same database. The contract tests drive the real master over HTTP.
