@@ -37,6 +37,7 @@ def settings(tmp_path) -> MasterSettings:
         database_url="postgresql://unused",
         api_token="ci-token",
         google_token_file=token_file,
+        google_account_email="sales@soltech.example.test",
     )
 
 

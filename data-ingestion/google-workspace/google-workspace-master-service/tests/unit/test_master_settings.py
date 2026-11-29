@@ -31,6 +31,7 @@ def environment(token_file, **overrides) -> dict[str, str]:
         "DATABASE_URL": DATABASE_URL,
         "MASTER_API_TOKEN": SECRET_TOKEN,
         "GOOGLE_TOKEN_FILE": str(token_file),
+        "GOOGLE_ACCOUNT_EMAIL": "Sales@SolTech.example.test",
     }
     return {**base, **overrides}
 
@@ -64,6 +65,7 @@ def test_every_problem_is_reported_at_once(token_file, tmp_path):
     )
 
     assert variables(problems) >= {
+        "GOOGLE_ACCOUNT_EMAIL",
         "MASTER_ENVIRONMENT",
         "DATABASE_URL",
         "MASTER_API_TOKEN",
@@ -154,3 +156,18 @@ def test_invalid_settings_print_the_report_and_exit_1(tmp_path):
         load_master_settings_or_exit({"GOOGLE_TOKEN_FILE": str(tmp_path / "missing.json")}, stderr=stderr)
 
     assert exit_info.value.code == 1 and "configuration is invalid" in stderr.getvalue()
+
+
+def test_account_is_lowercased_and_gmail_selection_defaults_match_the_old_dag(token_file):
+    settings, _ = collect_settings_or_problems(environment(token_file, GMAIL_LABEL_ID=""))
+
+    assert settings.google_account_email == "sales@soltech.example.test"
+    assert settings.gmail_label_id is None and settings.gmail_backfill_query == "newer_than:30d"
+    assert settings.max_concurrent_scans == 2
+
+
+@pytest.mark.parametrize("value", ["", "not-an-email", "sales@localhost"])
+def test_account_must_be_an_email_address(token_file, value):
+    _, problems = collect_settings_or_problems(environment(token_file, GOOGLE_ACCOUNT_EMAIL=value))
+
+    assert variables(problems) == {"GOOGLE_ACCOUNT_EMAIL"}

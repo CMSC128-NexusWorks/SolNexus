@@ -63,11 +63,20 @@ class MasterSettings:
     api_token: str = field(repr=False)
     # The authorized-user OAuth token file for the connected Google account (mounted read-only).
     google_token_file: Path
+    # The Google account that token file must belong to, lowercase. Every scan checks the mailbox it reaches is
+    # this one, so a wrong token file mounted by mistake fails the scan instead of ingesting someone else's mail.
+    google_account_email: str
     gmail_api_root: str = GOOGLE_GMAIL_API_ROOT
     calendar_api_root: str = GOOGLE_CALENDAR_API_ROOT
     token_uri: str = GOOGLE_TOKEN_URI
     # Most database connections the master holds at once (scans plus API reads).
     database_pool_size: int = 5
+    # Optional Gmail label that marks lead mail (e.g. applied by a Gmail filter); None reads the whole mailbox.
+    gmail_label_id: str | None = None
+    # Gmail search bounding a full sync (the first one, and any resync after a history gap).
+    gmail_backfill_query: str | None = "newer_than:30d"
+    # Scans that may run at the same time (one per source at most, by the database's own rule).
+    max_concurrent_scans: int = 2
 
     @property
     def is_production_like(self) -> bool:
@@ -130,6 +139,21 @@ def collect_settings_or_problems(environ: Mapping[str, str]) -> tuple[MasterSett
         problems += problems_with_google_address(variable, address, production_like)
 
     database_pool_size = read_int_in_range(environ, "MASTER_DB_POOL_SIZE", 5, 1, 50, problems)
+    max_concurrent_scans = read_int_in_range(environ, "MASTER_MAX_CONCURRENT_SCANS", 2, 1, 4, problems)
+
+    google_account_email = environ.get("GOOGLE_ACCOUNT_EMAIL", "").strip().lower()
+    local_part, _, domain = google_account_email.partition("@")
+    if not local_part or "." not in domain:
+        problems.append(
+            StartupProblem(
+                "GOOGLE_ACCOUNT_EMAIL",
+                f"got {ascii(google_account_email)}; not an email address",
+                "set GOOGLE_ACCOUNT_EMAIL to the Google account the token file was consented for.",
+            )
+        )
+    # Empty strings (e.g. from Compose defaults) mean "not set", as the Airflow DAG treated them before.
+    gmail_label_id = environ.get("GMAIL_LABEL_ID", "").strip() or None
+    gmail_backfill_query = environ.get("GMAIL_BACKFILL_QUERY", "newer_than:30d").strip() or None
 
     if problems:
         return None, problems
@@ -144,6 +168,10 @@ def collect_settings_or_problems(environ: Mapping[str, str]) -> tuple[MasterSett
             calendar_api_root=calendar_api_root,
             token_uri=token_uri,
             database_pool_size=database_pool_size,
+            google_account_email=google_account_email,
+            gmail_label_id=gmail_label_id,
+            gmail_backfill_query=gmail_backfill_query,
+            max_concurrent_scans=max_concurrent_scans,
         ),
         [],
     )

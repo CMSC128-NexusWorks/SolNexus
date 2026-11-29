@@ -167,6 +167,11 @@ services:
       MASTER_API_TOKEN: ${GOOGLE_WORKSPACE_MASTER_API_TOKEN:-}
       # The consent flow's authorized-user file, from the git-ignored .secrets/ mounted read-only below.
       GOOGLE_TOKEN_FILE: /run/solnexus-secrets/gmail-token.json
+      # The account that token file must belong to; every scan checks it (a wrong file fails as account_mismatch).
+      GOOGLE_ACCOUNT_EMAIL: ${GOOGLE_ACCOUNT_EMAIL:-}
+      # What a Gmail scan reads (moved here from the Airflow DAG): optional lead label, full-sync window.
+      GMAIL_LABEL_ID: ${GMAIL_LABEL_ID:-}
+      GMAIL_BACKFILL_QUERY: ${GMAIL_BACKFILL_QUERY:-newer_than:30d}
       # Google's addresses by default. To run against the mock instead, set both to the mock's, e.g.
       # http://google-workspace-mock:8090/gmail/v1/users/me and http://google-workspace-mock:8090/token.
       GOOGLE_GMAIL_API_ROOT: ${GOOGLE_GMAIL_API_ROOT:-https://gmail.googleapis.com/gmail/v1/users/me}
