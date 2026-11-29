@@ -10,11 +10,9 @@ Status: **implementation proposal for SNX-20**. The staff-confirmed message iden
 | `app.lead_inquiries` | One unresolved first-contact source identity requiring staff follow-up | `inquiry_id`; unique complete source identity key while open | Ingestion/review workflow | No |
 | `app.import_batches` / `app.import_rows` | One upload / one attempted sheet row | `batch_id` / `(batch_id,sheet_name,row_number)` | Import service | No |
 | `bronze.raw_messages` | One source message, whether linked or not | `(source_channel,source_account_id,source_message_id)` | Connector | No; append-only |
-| `bronze.raw_calendar_events` | One version of one Google Calendar event (FR-22) | `(source_account_id,source_calendar_id,source_event_id,source_etag)` | Connector | No; append-only |
 | `app.clinic_source_identities` | One staff confirmation or revocation of a channel participant to a clinic | `mapping_id`; one active mapping per complete source key | Staff workflow | No |
 | `app.message_resolutions` | Current clinic association for one raw message | `raw_message_id` | Resolution workflow | No; audit changes |
 | `silver.interactions` | One normalized raw message | `raw_message_id` | dbt | Yes |
-| `silver.meetings` | One calendar event at its latest version | `meeting_id` | dbt | Yes |
 | `silver.leads` | One confirmed clinic or open inquiry, including records with zero linked messages | `(record_type, lead_id)` | dbt | Yes |
 
 The application tables hold operational decisions. dbt reads them and the bronze messages; it never writes back to them. The authenticated API may read `app.clinics` for a just-created or corrected row before silver refresh, using the same field precedence as silver. A failed dbt run keeps the previous published silver snapshot and exposes its last successful publication time; it must not present an empty dashboard as fresh data.

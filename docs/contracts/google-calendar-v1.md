@@ -134,7 +134,9 @@ history applies: a meeting is shown under a clinic only while its resolution and
   follows the wireframes' structure and is settled in the frontend ticket.
 
 When these shapes land, `web/src/lib/api/types.ts` and `web/src/mocks/` change in the same PR, as for every contract
-change.
+change. Likewise, `bronze.raw_calendar_events` and `silver.meetings` join the ownership table in
+[the Phase 1 data and API contract](phase1-data-api-v1.md) in the PRs that create them (SNX-71 and SNX-73), not
+before.
 
 ## Logging and test data
 
