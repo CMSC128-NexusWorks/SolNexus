@@ -4,6 +4,9 @@ The master is the only part of SolNexus that talks to Google. Airflow will ask i
 importing its code, so the master needs to be a long-running service with its own settings, database pool and
 health checks. Its routes, apart from health, will require Airflow's bearer token.
 
+Scans run in the background (services.scan_runner); at startup the runner marks scans a previous process left
+unfinished as interrupted, and at shutdown its thread pool stops.
+
 Routes so far:
 - GET /api/health        liveness: the process is up. No dependencies, so a database outage never restarts it.
 - GET /api/health/ready  readiness: the database answers and the Google token file is readable. 503 otherwise,
@@ -27,6 +30,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from master_database import DatabaseUnavailable, MasterDatabase
 from master_settings import MasterSettings, load_master_settings_or_exit, problems_with_token_file
+from services.scan_runner import GmailScanConfig, ScanRunner
 
 log = logging.getLogger("google_workspace_master")
 
@@ -48,6 +52,14 @@ class ReachableDatabase(Protocol):
     def check_reachable(self) -> None: ...
 
     def close(self) -> None: ...
+
+
+class BackgroundScans(Protocol):
+    """What the app needs from the scan runner at startup and shutdown (tests pass a fake)."""
+
+    def recover_interrupted_scans(self) -> int: ...
+
+    def shutdown(self) -> None: ...
 
 
 def error_envelope(status: int, message: str) -> JSONResponse:
@@ -75,13 +87,20 @@ def register_error_handlers(app: FastAPI) -> None:
         return error_envelope(500, "the master hit an unexpected error; see its log")
 
 
-def build_master_app(settings: MasterSettings, database: ReachableDatabase) -> FastAPI:
-    """Build the app from validated settings and a database. Tests call this directly with fakes."""
+def build_master_app(settings: MasterSettings, database: ReachableDatabase, scans: BackgroundScans) -> FastAPI:
+    """Build the app from validated settings, a database and a scan runner. Tests call this directly with fakes."""
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        try:
+            scans.recover_interrupted_scans()
+        except DatabaseUnavailable:
+            # Postgres down at boot: start anyway (readiness reports it). Leftover scans stay marked active until
+            # the next start that can reach the database, and Airflow's own timeout covers the wait meanwhile.
+            log.warning("Could not check for interrupted scans at startup: database unavailable")
         yield
-        # On shutdown, give pooled connections back to Postgres instead of leaving them to time out.
+        # On shutdown, stop taking scan work, then give pooled connections back to Postgres.
+        scans.shutdown()
         database.close()
 
     app = FastAPI(
@@ -95,6 +114,7 @@ def build_master_app(settings: MasterSettings, database: ReachableDatabase) -> F
     register_error_handlers(app)
     app.state.settings = settings
     app.state.database = database
+    app.state.scans = scans
 
     @app.get("/api/health")
     def liveness() -> dict[str, str]:
@@ -135,4 +155,17 @@ def build_master_app_from_environment() -> FastAPI:
         settings.gmail_api_root,
         settings.token_uri,
     )
-    return build_master_app(settings, MasterDatabase(settings.database_url, settings.database_pool_size))
+    database = MasterDatabase(settings.database_url, settings.database_pool_size)
+    scans = ScanRunner(
+        database,
+        GmailScanConfig(
+            token_file=settings.google_token_file,
+            token_uri=settings.token_uri,
+            api_root=settings.gmail_api_root,
+            account=settings.google_account_email,
+            label_id=settings.gmail_label_id,
+            backfill_query=settings.gmail_backfill_query,
+        ),
+        max_concurrent_scans=settings.max_concurrent_scans,
+    )
+    return build_master_app(settings, database, scans)
