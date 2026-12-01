@@ -1,4 +1,4 @@
-"""Initial clinic resolution for a newly ingested message (docs/contracts/phase1-identity-v1.md).
+"""Initial clinic resolution for a newly ingested message or calendar event (docs/contracts/phase1-identity-v1.md).
 
 Only a staff-confirmed mapping for the exact (channel, account, participant) key can link a message.
 Clinic emails from the workbook are candidate evidence: they choose the review reason, never a link.
@@ -9,7 +9,7 @@ Conflicting-evidence detection is not implemented yet, so no message is sent to 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 from uuid import UUID
 
 from services.message_envelope import MessageEnvelope
@@ -23,6 +23,13 @@ ReviewReason = Literal[
 ]
 
 
+class HasSourceIdentity(Protocol):
+    """Anything resolved by its participant: a MessageEnvelope or a CalendarEventVersion."""
+
+    @property
+    def external_participant_id(self) -> str | None: ...
+
+
 @dataclass(frozen=True)
 class Resolution:
     status: Literal["linked", "needs_review"]
@@ -32,11 +39,11 @@ class Resolution:
 
 
 def decide(
-    envelope: MessageEnvelope,
+    envelope: HasSourceIdentity,
     active_mappings: list[tuple[UUID, UUID]],
     candidate_clinic_ids: list[UUID],
 ) -> Resolution:
-    """Resolve one message.
+    """Resolve one message or calendar event (the same rules: only the participant matters).
 
     active_mappings: (mapping_id, clinic_id) of unrevoked staff confirmations for the message's
     exact source key. candidate_clinic_ids: clinics whose stored email equals the participant.

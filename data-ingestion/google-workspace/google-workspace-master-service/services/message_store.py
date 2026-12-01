@@ -28,6 +28,7 @@ from psycopg2.extensions import cursor as Cursor
 from psycopg2.extras import Json
 
 from services.checkpoints import Checkpoint, save_checkpoint
+from services.identity_lookup import active_mappings, candidate_clinics, jsonb_safe
 from services.message_envelope import MessageEnvelope, QuarantinedMessage
 from services.message_resolution import Resolution, decide, opens_inquiry
 
@@ -133,7 +134,7 @@ def store_envelope(cur: Cursor, envelope: MessageEnvelope, job_run_id: str) -> t
             Json(list(envelope.source_recipient_ids)),
             envelope.source_event_at,
             envelope.raw_payload_bytes,
-            Json(_jsonb_safe(envelope.parsed_payload)),
+            Json(jsonb_safe(envelope.parsed_payload)),
         ),
     )
     row = cur.fetchone()
@@ -141,7 +142,9 @@ def store_envelope(cur: Cursor, envelope: MessageEnvelope, job_run_id: str) -> t
         return _classify_replay(cur, envelope, job_run_id), False
 
     raw_message_id = row[0]
-    resolution = decide(envelope, _active_mappings(cur, envelope), _candidate_clinics(cur, envelope))
+    participant = envelope.external_participant_id
+    mappings = active_mappings(cur, envelope.source_channel, envelope.source_account_id, participant)
+    resolution = decide(envelope, mappings, candidate_clinics(cur, participant))
     _insert_resolution(cur, raw_message_id, resolution, job_run_id)
     opened = opens_inquiry(envelope, resolution) and _open_inquiry(cur, envelope, raw_message_id)
     return StoreOutcome.INSERTED, opened
@@ -191,35 +194,6 @@ def _classify_replay(cur: Cursor, envelope: MessageEnvelope, job_run_id: str) ->
         (raw_message_id, envelope.raw_payload_bytes, job_run_id),
     )
     return StoreOutcome.DISCREPANCY
-
-
-def _active_mappings(cur: Cursor, envelope: MessageEnvelope) -> list[tuple[Any, Any]]:
-    """Unrevoked staff confirmations for the message's exact source identity key."""
-    if envelope.external_participant_id is None:
-        return []
-    cur.execute(
-        """
-        SELECT mapping_id, clinic_id FROM app.clinic_source_identities
-        WHERE source_channel = %s AND source_account_id = %s AND external_participant_id = %s
-          AND revoked_at IS NULL
-        """,
-        (envelope.source_channel, envelope.source_account_id, envelope.external_participant_id),
-    )
-    return cur.fetchall()
-
-
-def _candidate_clinics(cur: Cursor, envelope: MessageEnvelope) -> list[Any]:
-    """Clinics whose stored email equals the participant: candidate evidence only, never a link.
-
-    The WHERE expression must stay lower(btrim(email)) to use clinics_email_lookup_idx (migration 0019).
-    """
-    if envelope.external_participant_id is None:
-        return []
-    cur.execute(
-        "SELECT clinic_id FROM app.clinics WHERE lower(btrim(email)) = %s",
-        (envelope.external_participant_id,),
-    )
-    return [row[0] for row in cur.fetchall()]
 
 
 def _insert_resolution(cur: Cursor, raw_message_id: Any, resolution: Resolution, job_run_id: str) -> None:
@@ -276,14 +250,3 @@ def _open_inquiry(cur: Cursor, envelope: MessageEnvelope, raw_message_id: Any) -
         ),
     )
     return cur.fetchone() is not None
-
-
-def _jsonb_safe(value: Any) -> Any:
-    """Remove NUL characters, which PostgreSQL jsonb cannot store; a stray NUL would fail the page."""
-    if isinstance(value, str):
-        return value.replace("\x00", "")
-    if isinstance(value, dict):
-        return {k: _jsonb_safe(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_jsonb_safe(v) for v in value]
-    return value
