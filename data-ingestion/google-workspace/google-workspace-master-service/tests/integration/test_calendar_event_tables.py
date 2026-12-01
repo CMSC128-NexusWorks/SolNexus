@@ -114,7 +114,10 @@ def test_a_cancellation_in_googles_minimal_form_is_stored_as_one_more_version(db
 def test_stored_versions_cannot_be_changed_deleted_or_truncated(db, account, statement):
     insert_version(db, event_version(account))
 
-    with pytest.raises(errors.RestrictViolation, match="append-only"), db.cursor() as cur:
+    # UPDATE and DELETE hit the append-only trigger. TRUNCATE is refused even earlier once app tables reference
+    # bronze by foreign key (migration 0027): PostgreSQL will not truncate a referenced table. Either way, refused.
+    refusals = (errors.RestrictViolation, errors.FeatureNotSupported)
+    with pytest.raises(refusals), db.cursor() as cur:
         cur.execute(statement, (account,) if "%s" in statement else None)
     db.rollback()
 
