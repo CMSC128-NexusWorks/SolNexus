@@ -172,3 +172,112 @@ def test_not_null_columns_are_required(db, account):
     with pytest.raises(psycopg2.errors.NotNullViolation):
         insert_version(db, event_version(account, source_etag=None))
     db.rollback()
+
+
+# --- bronze.quarantined_calendar_events (migration 0026) ---
+
+
+def quarantine(account: str, **changes) -> dict:
+    """One quarantine record, as the connector will write it for a version it could not store."""
+    record = {
+        "source_account_id": account,
+        "source_calendar_id": "primary",
+        "source_event_id": "evt-broken-001",
+        "source_etag": '"3423000000000009"',
+        "reason": "parse_error:KeyError",
+        "payload": json.dumps({"kind": "calendar#event", "id": "evt-broken-001", "status": "confirmed"}),
+        "job_run_id": "scan:test",
+    }
+    return {**record, **changes}
+
+
+def insert_quarantine(db, record: dict) -> int:
+    """Insert as the connector will (ON CONFLICT DO NOTHING) and commit; returns how many rows were stored."""
+    names = ", ".join(record)
+    placeholders = ", ".join(["%s"] * len(record))
+    with db.cursor() as cur:
+        cur.execute(
+            f"""
+            INSERT INTO bronze.quarantined_calendar_events ({names}) VALUES ({placeholders})
+            ON CONFLICT ON CONSTRAINT quarantined_calendar_events_source_key DO NOTHING
+            """,
+            list(record.values()),
+        )
+        stored = cur.rowcount
+    db.commit()
+    return stored
+
+
+def quarantined(db, account: str) -> int:
+    with db.cursor() as cur:
+        cur.execute("SELECT count(*) FROM bronze.quarantined_calendar_events WHERE source_account_id = %s", (account,))
+        count = cur.fetchone()[0]
+    db.commit()
+    return count
+
+
+def test_a_resync_meeting_the_same_bad_version_keeps_only_the_first_record(db, account):
+    first = insert_quarantine(db, quarantine(account))
+    again = insert_quarantine(db, quarantine(account, reason="parse_error:ValueError", job_run_id="scan:next"))
+
+    assert (first, again) == (1, 0)
+    assert quarantined(db, account) == 1
+
+
+def test_etagless_copies_of_one_event_collide_instead_of_piling_up(db, account):
+    # A cancellation Google sent without an etag cannot enter raw_calendar_events; every resync meets it again.
+    stored = [
+        insert_quarantine(db, quarantine(account, source_etag=None, reason="parse_error:MissingEtag")) for _ in range(3)
+    ]
+
+    assert stored == [1, 0, 0]  # NULLS NOT DISTINCT: NULL etags count as the same version
+
+
+def test_a_new_version_of_a_quarantined_event_is_recorded_separately(db, account):
+    insert_quarantine(db, quarantine(account))
+
+    assert insert_quarantine(db, quarantine(account, source_etag='"3423000000000010"')) == 1
+    assert quarantined(db, account) == 2
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE bronze.quarantined_calendar_events SET reason = 'fixed' WHERE source_account_id = %s",
+        "DELETE FROM bronze.quarantined_calendar_events WHERE source_account_id = %s",
+        "TRUNCATE bronze.quarantined_calendar_events",
+    ],
+)
+def test_quarantine_records_cannot_be_changed_deleted_or_truncated(db, account, statement):
+    insert_quarantine(db, quarantine(account))
+
+    with pytest.raises(errors.RestrictViolation, match="append-only"), db.cursor() as cur:
+        cur.execute(statement, (account,) if "%s" in statement else None)
+    db.rollback()
+
+    assert quarantined(db, account) == 1
+
+
+@pytest.mark.parametrize(
+    ("changes", "constraint"),
+    [
+        ({"source_channel": "gmail"}, "quarantined_calendar_events_source_channel_check"),
+        ({"source_event_id": " "}, "quarantined_calendar_events_source_ids_check"),
+        ({"reason": ""}, "quarantined_calendar_events_reason_check"),
+        ({"payload": json.dumps(["not", "an", "event"])}, "quarantined_calendar_events_payload_check"),
+    ],
+)
+def test_malformed_quarantine_records_are_refused(db, account, changes, constraint):
+    with pytest.raises(errors.CheckViolation) as exc_info:
+        insert_quarantine(db, quarantine(account, **changes))
+    db.rollback()
+
+    assert exc_info.value.diag.constraint_name == constraint
+
+
+def test_a_mixed_case_account_is_refused_in_quarantine_too(db):
+    with pytest.raises(errors.CheckViolation) as exc_info:
+        insert_quarantine(db, quarantine(f"Sales-{uuid.uuid4().hex[:8]}@SolTech.example.test"))
+    db.rollback()
+
+    assert exc_info.value.diag.constraint_name == "quarantined_calendar_events_account_canonical_check"
