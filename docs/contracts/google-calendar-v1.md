@@ -93,7 +93,7 @@ so one bad event cannot block the cursor.
 ## Incremental sync
 
 The cursor is Calendar's `nextSyncToken`, stored in `app.ingestion_checkpoints` under
-`(google_calendar, <account>/<calendar>)` and saved **in the same transaction as the last page it covers**, the rule
+`(google_calendar, <account>, <calendar ID>)`, with the calendar ID in `source_scope` (migration 0029), and saved **in the same transaction as the last page it covers**, the rule
 every connector follows.
 
 - **No checkpoint:** full sync, page by page, then save the sync token from the last page.
