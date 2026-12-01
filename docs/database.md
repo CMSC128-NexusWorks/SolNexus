@@ -29,7 +29,7 @@ docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON
 
 **Review the SQL of a migration without a database:** `docker compose run --rm --no-deps api alembic upgrade head --sql`.
 
-**Adding a migration:** create the next numbered file in `api/migrations/versions` with `docker compose run --rm --no-deps api alembic revision --rev-id 0015 -m "create app.example"` (pass the next number; without `--rev-id` Alembic uses a random hash). Write the DDL by hand with `op.execute`, include a `downgrade`, and before opening a PR check `upgrade head`, `downgrade -1`, `upgrade head` and the `--sql` output against a throwaway database. A downgrade drops its tables with their rows, so never run one against a database whose data you need.
+**Adding a migration:** create the next numbered file in `api/migrations/versions` with `docker compose run --rm --no-deps api alembic revision --rev-id 0015 -m "create app.example"` (pass the next number; without `--rev-id` Alembic uses a random hash). Write the DDL by hand with `op.execute`, include a `downgrade`, and before opening a PR check `upgrade head`, `downgrade -1`, `upgrade head` and the `--sql` output against a throwaway database. CI's **Backend** job checks every migration this way (`upgrade head`, `downgrade base`, `upgrade head`, plus the `--sql` render), so a migration without a working `downgrade` fails the required check. A downgrade that would lose data it cannot express must refuse with a clear error instead (see 0028). A downgrade drops its tables with their rows, so never run one against a database whose data you need.
 
 ## Who owns what
 
@@ -55,19 +55,23 @@ Rules that follow from this:
 | `bronze.raw_messages` | One row per source message: exact payload bytes, source IDs, event and ingest times | Append-only. `INSERT ... ON CONFLICT DO NOTHING` on `raw_messages_source_key` |
 | `bronze.quarantined_messages` | Source messages a connector could not parse or store, with the reason and bytes when readable | Append-only; one row per source key |
 | `bronze.raw_message_discrepancies` | A replay whose payload bytes differ from the stored first copy | Append-only; one row per distinct differing payload |
+| `bronze.raw_calendar_events` | One row per **version** of one Google Calendar event: the event JSON, Google's etag, status, times, the invitee's email, and (for Calendly bookings) the form answers in `parsed_payload` | Append-only. `INSERT ... ON CONFLICT DO NOTHING` on `raw_calendar_events_version_key` (account, calendar, event ID, etag): a replay stores nothing, a moved or cancelled booking stores one more row |
+| `bronze.quarantined_calendar_events` | Calendar event versions a connector could not parse or store, with the reason and the payload when readable | Append-only; one row per version key. A missing etag counts as one version (`NULLS NOT DISTINCT`), so resyncs do not pile up rows |
 | `app.staff_users` | The SolTech dashboard accounts | Create or reset with `python -m app.staff_account`; deactivate with `is_active`; never delete |
 | `app.staff_sessions` | Sign-in sessions; only a hash of each cookie token | Insert on login; revoke with `revoked_at`. See [authentication](authentication.md) |
 | `app.clinics` | Confirmed clinic leads | Versioned edits: `SET ..., version = version + 1 WHERE version = :expected` |
-| `app.lead_inquiries` | Unknown-name first contacts | Versioned edits, as for clinics |
+| `app.lead_inquiries` | Unknown-name first contacts, opened by a first email **or** a first demo booking: exactly one of `origin_raw_message_id` and `origin_raw_calendar_event_id` | Versioned edits, as for clinics. One open inquiry per identity key, so an email and a booking from the same person share one |
 | `app.clinic_source_identities` | Staff-confirmed source identity to clinic links | Revoke once, then insert a replacement; no other change |
 | `app.message_resolutions` | Current `linked` or `needs_review` decision per message | Update; write a resolution event in the same transaction |
 | `app.message_resolution_events` | History of changed resolutions | Append-only |
+| `app.calendar_event_resolutions` | Current `linked` or `needs_review` decision per calendar **event** (not per version), with the version it was based on | Update; write a resolution event in the same transaction. A composite foreign key makes the basis a version of the same event; it changes only when the invitee changes |
+| `app.calendar_event_resolution_events` | History of changed calendar resolutions, including a new basis with the same outcome | Append-only |
 | `app.clinic_field_events` | Audit of staff row edits and name confirmations | Append-only |
 | `app.clinic_status_events` | Staff status transitions and import baselines | Append-only |
 | `app.import_batches`, `app.import_rows` | Workbook uploads and per-row results; `match_basis` says why an accepted row points at its clinic | Written in the upload's transaction; a row changes once more when staff decide it. See [workbook import](workbook-import.md) |
 | `app.import_row_decisions` | Staff decisions on possible-duplicate import rows: action, clinic, chosen name, actor, reason | Append-only |
 | `app.import_field_reviews`, `app.import_field_review_candidates` | Cross-sheet value conflicts and their staff decisions | Update to resolve |
-| `app.ingestion_checkpoints` | Each connector's resume cursor per connected account (Gmail `historyId`) | Upsert, only in the transaction that stores the last page it covers |
+| `app.ingestion_checkpoints` | Each connector's resume cursor: Gmail's `historyId` per mailbox (`source_scope` empty), Calendar's sync token per calendar (`source_scope` = calendar ID) | Upsert, only in the transaction that stores the last page it covers. Deleting a row forces that mailbox's or calendar's next scan to run a full sync |
 | `app.pipeline_runs` | One Airflow run of `gmail_ingest` or `silver_publish`: status, attempt, counts, a redacted error summary | Updated in place across retries by the DAGs; `silver_publish` turns `succeeded` only in the transaction that swaps silver in |
 | `app.ingestion_scans` | One scan the Google Workspace master runs for Airflow (Gmail or Calendar): status, mode, counts, an `error_code` Airflow maps to retry-or-alert, a redacted summary | Written by the master only. At most one queued or running scan per source and account, enforced by a partial unique index; finished/failed consistency enforced by CHECK constraints |
 | `app.pipeline_status` (view) | Latest run and last success per pipeline, one row each even before the first run | Read-only; `silver_publish.last_succeeded_data_as_of` is the contract's `published_at` |
