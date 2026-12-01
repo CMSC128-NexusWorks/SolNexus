@@ -9,6 +9,7 @@ from google.auth.exceptions import RefreshError
 from services.google_api import (
     GoogleApi,
     GoogleAuthError,
+    GoogleGone,
     GoogleNotFound,
     GooglePolicyError,
     GoogleQuotaExhausted,
@@ -147,6 +148,15 @@ def test_not_found_is_left_for_the_product_client_to_interpret():
 
     with pytest.raises(GoogleNotFound):
         api.get("/messages/gone")
+    assert sleeps == []
+
+
+def test_gone_is_left_for_the_product_client_and_not_retried():
+    # Calendar answers 410 fullSyncRequired for an expired sync token; retrying the same token cannot help.
+    api, _, sleeps = client(error(410, "fullSyncRequired"))
+
+    with pytest.raises(GoogleGone, match="410 fullSyncRequired"):
+        api.get("/calendars/primary/events")
     assert sleeps == []
 
 

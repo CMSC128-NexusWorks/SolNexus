@@ -2,8 +2,8 @@
 
 Gmail and Calendar fail the same way, because both sit behind Google's common API front end: the same
 status codes, the same error reasons, the same OAuth token refresh. So retrying and classifying live
-here once. Each product client (gmail_client, and later calendar_client) adds only its endpoints and
-what a 404 means for each of them.
+here once. Each product client (gmail_client, calendar_client) adds only its endpoints and what a 404 or
+410 means for each of them.
 
 Errors are classified so the caller can tell "wait and retry" (quota, transient server errors) from
 "a person must act" (revoked or expired consent, admin policy). Error messages carry status codes and
@@ -57,6 +57,11 @@ class GoogleQuotaExhausted(GoogleApiError):
 
 class GoogleRetriesExhausted(GoogleApiError):
     """A transient failure outlasted the retry budget. Safe to rerun later."""
+
+
+class GoogleGone(GoogleApiError):
+    """410 Gone: state the request relied on no longer exists. Calendar uses it for an expired sync token
+    (fullSyncRequired); the product client says what it means, as for 404."""
 
 
 class GoogleNotFound(GoogleApiError):
@@ -145,6 +150,9 @@ class GoogleApi:
                 reason = _error_reason(response)
                 if response.status_code == 404:
                     raise GoogleNotFound(f"{self._name} 404 {reason}")
+                if response.status_code == 410:
+                    # Not retried: asking again with the same expired cursor can only fail again.
+                    raise GoogleGone(f"{self._name} 410 {reason}")
                 if response.status_code == 401:
                     raise GoogleAuthError(f"{self._name} rejected the credentials (401 {reason})")
                 if response.status_code == 403 and reason in QUOTA_EXHAUSTED_REASONS:
