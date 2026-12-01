@@ -72,7 +72,9 @@ Notes on the order:
 - Rule 1 adds later messages to a conversation that is already stored. It does not go back for earlier messages of
   that thread that were skipped, for example the newsletter a clinic replied to.
 - Calendly booking emails are skipped by rule 5 (sent from a no-reply address with automation headers).
-  [Calendar ingestion](google-calendar-v1.md) already records the booking itself, with better data.
+  [Calendar ingestion](google-calendar-v1.md) already records the booking itself, including the form answers, *if*
+  Calendly writes them into the Google event (verified in SNX-72). If it does not, those notification emails become
+  the booking evidence and a rule before rule 5 includes them; that is a new rules version.
 - Inquiries are unchanged: only an included **inbound** first contact can open one. Outbound mail to an unknown
   address (sales outreach) is stored without an inquiry.
 
@@ -164,5 +166,6 @@ dataset gains one case per rule, all with invented names and `example.test` addr
 | Item | Owner |
 |---|---|
 | Live check: are `CATEGORY_*` labels applied with inbox tabs off? | Implementation ticket |
+| Do Calendly's form answers reach the Google event? If not, include Calendly notification emails | SNX-72 live check |
 | SolTech's real `GOOGLE_INTERNAL_DOMAINS` and first `GMAIL_EXCLUDED_SENDERS` list (set per environment, never committed) | Product Owner, with SolTech |
 | Whether a staff-editable exclusion list is needed (only if the settings change often) | Revisit after a month of skip counts |

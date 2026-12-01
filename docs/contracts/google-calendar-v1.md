@@ -38,6 +38,27 @@ Once any version of an event has been stored, **every later version is stored**,
 example, the invitee was removed). Otherwise silver would keep showing a stale version. A version that never qualified
 is skipped and counted, not stored.
 
+## SolTech's booking form (Calendly)
+
+SolTech's website "Book your free demo" button opens a Calendly page for a 30-minute walkthrough. Its form asks for:
+
+| Field | Required | Used as |
+|---|---|---|
+| Name | Yes | Proposed contact person |
+| Email | Yes | **The identity key** of the booking (the invitee) |
+| Add guests | No | Extra attendees. Recorded in `parsed_payload.calendly.guests`; never an identity key |
+| Clinic/Hospital Name | Yes | **Proposed clinic name** of the inquiry the booking opens |
+| Cellphone/Contact Number | Yes | Proposed contact number |
+
+Calendly writes the invitee's answers into the Google Calendar event it creates (the event description), which the
+connector reads within the Google Workspace scope. **This must be verified on SolTech's live account in SNX-72**,
+including the exact description layout the parser reads. If Calendly does not write the answers there, the only copy
+inside Google Workspace is Calendly's notification email, which the [Gmail selection contract](gmail-selection-v1.md)
+then includes as booking evidence instead of skipping it.
+
+Answers are self-reported by the prospect: useful, but not verified. A guest's email never becomes the event's
+identity key, so adding a colleague does not turn a booking into an incomplete identity.
+
 ## Bronze: one row per event version
 
 `bronze.raw_calendar_events` is append-only, like `bronze.raw_messages`, but its grain is **one version of one event**,
@@ -52,11 +73,11 @@ because calendar events change after they are created and messages do not.
 | `source_etag` | Google's version identifier for this event state |
 | `source_updated_at` | Google's `updated` time for this version (UTC); orders versions |
 | `event_status` | `confirmed`, `tentative` or `cancelled` as Google reported it |
-| `external_participant_id` | The single external attendee's canonical email; null when there is not exactly one |
+| `external_participant_id` | For a Calendly booking, the **invitee's** canonical email (the person who filled in the form), even when guests were added. Otherwise the single external attendee's canonical email. Null when neither identifies exactly one person |
 | `starts_at`, `ends_at`, `event_timezone` | Scheduled time; all-day events keep their date with a null time component recorded in `parsed_payload` |
 | `ingested_at` | When SolNexus durably stored this version |
 | `raw_payload` | The event JSON exactly as received |
-| `parsed_payload` | Query aid derived from the payload (title, attendee list with response status, organizer, Calendly markers); not evidence |
+| `parsed_payload` | Query aid derived from the payload (title, attendee list with response status, organizer) and, for a Calendly booking, the form answers: `calendly: {invitee_name, invitee_email, clinic_name, contact_number, guests}`. Not evidence: the description inside `raw_payload` is |
 
 **Uniqueness and replay.** The key is `(source_account_id, source_calendar_id, source_event_id, source_etag)`. The etag is
 Google's own version identity, so a retried page that returns the same version stores nothing new
@@ -99,10 +120,19 @@ version changes the external attendee, the event is resolved again under the new
 corrections and revocations re-evaluate calendar events for the exact key, in the same bounded, replay-safe batches
 as messages.
 
-**Inquiries (*decided*).** The first stored version of an event whose external attendee matches no known clinic opens a
-**Clinic name unknown** inquiry, exactly as a first inbound email does. Because the inquiry is unique per open identity
-key, an email and a booking from the same person join one inquiry instead of creating two. A clinic name typed into the
-Calendly form is candidate evidence only; only staff confirmation supplies the name.
+**Inquiries (*decided*).** The first stored version of an event whose invitee matches no known clinic opens an inquiry,
+as a first inbound email does. Because the inquiry is unique per open identity key, an email and a booking from the same
+person join one inquiry instead of creating two.
+
+**Clinic name from the booking form (*decided by the Product Owner, December 1, 2026*).** Unlike an email inquiry, a
+booking arrives with the clinic name the prospect typed into the form. The inquiry shows it as a **proposed name**
+(labelled as coming from the booking form) instead of "Clinic name unknown", with the proposed contact person and
+number. Staff confirm it in one action, and **the booking is the evidence**: the prospect's own form answer plays the
+role that the reply to SolTech's question plays for an email inquiry
+([identity contract](phase1-identity-v1.md)). Staff may correct the name while confirming, and the confirmation is
+audited like any other. Before creating a clinic, staff see existing clinics that match the proposal (same email, or a
+similar name from the workbook import), so a known clinic is linked rather than duplicated. A proposal never writes
+`app.clinics` by itself: only the staff confirmation does.
 
 ## Silver
 
@@ -130,8 +160,13 @@ history applies: a meeting is shown under a clinic only while its resolution and
 - `GET /api/v1/leads/{clinic_id}/meetings`: linked meetings, upcoming first then past by start time, with the same
   pagination and `published_at` metadata as history.
 - Lead rows in `GET /api/v1/leads` and `GET /api/v1/leads/due` gain `next_meeting_at`.
-- The dashboard shows **Next meeting** on lead rows and the meetings list in the lead's history panel. Exact layout
-  follows the wireframes' structure and is settled in the frontend ticket.
+- Inquiry rows gain `proposed_clinic_name`, `proposed_contact_person`, `proposed_contact_number` and
+  `proposal_source` (`booking_form`), from the latest booking linked to the inquiry; all null for email-only inquiries.
+- `POST /api/v1/inquiries/{inquiry_id}/confirm-clinic` accepts a booking as evidence (`booking_event_id`) instead of
+  the question/reply message pair, for an inquiry whose identity key is that booking's invitee.
+- The dashboard shows **Next meeting** on lead rows and the meetings list in the lead's history panel. A booking
+  inquiry shows its proposed name with a **Confirm** action instead of "Clinic name unknown" and "Email to ask". Exact
+  layout follows the wireframes' structure and is settled in the frontend ticket.
 
 When these shapes land, `web/src/lib/api/types.ts` and `web/src/mocks/` change in the same PR, as for every contract
 change. Likewise, `bronze.raw_calendar_events` and `silver.meetings` join the ownership table in
@@ -140,9 +175,10 @@ before.
 
 ## Logging and test data
 
-Log lines carry counts, status codes and Google reasons only: never titles, descriptions, attendee addresses or
-meeting links. Fixtures, the mock server and tests use synthetic events with `example.test`
-addresses only.
+Log lines carry counts, status codes and Google reasons only: never titles, descriptions, attendee addresses, form
+answers (names, clinic names, contact numbers) or meeting links. Fixtures, the mock server and tests use synthetic
+events with `example.test` addresses and placeholder numbers only. The mock's Calendly events carry form answers in
+their description in the verified layout, including one booking with a guest.
 
 ## Open decisions
 
@@ -152,3 +188,4 @@ addresses only.
 | Does a meeting count toward `last_contact_at` or the Due today rule? | No in v1: meetings show as `next_meeting_at` / `last_meeting_at` only, so the existing due semantics do not change |
 | Review UI for unresolved calendar events | Unknown invitees surface as inquiries; other `needs_review` events wait for a later review-queue ticket |
 | Full-sync window | 90 days back, if the API allows a bounded full sync (see Incremental sync) |
+| Where Calendly's form answers appear | In the Google event description; verify on the live account in SNX-72, otherwise ingest Calendly's notification emails as booking evidence (see SolTech's booking form) |
