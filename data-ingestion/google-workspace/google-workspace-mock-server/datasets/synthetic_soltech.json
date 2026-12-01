@@ -116,8 +116,8 @@
     "events": [
       {
         "id": "evt-calendly-reyes-demo",
-        "summary": "SolTech Free 30-Minute Demo between SolTech Sales and Ana Reyes",
-        "description": "Event Name: SolTech Free 30-Minute Demo\n\nLocation: This is a Google Meet web conference.\nhttps://meet.example.test/sol-reyes-demo\n\nClinic name: Reyes Family Clinic\nNumber of YAKAP patients: around 1,800\nCurrent system: eKonsulta\nAnything we should prepare?: Gusto po namin makita yung YAKAP e-filing at import from eKonsulta.\n\nNeed to make changes to this event?\nCancel: https://calendly.example.test/cancellations/reyes-demo\nReschedule: https://calendly.example.test/reschedulings/reyes-demo\n\nPowered by Calendly.com",
+        "summary": "30 Minute Meeting between SolTech Sales and Ana Reyes",
+        "description": "Event Name: 30 Minute Meeting\n\nLocation: This is a Google Meet web conference.\nhttps://meet.example.test/sol-reyes-demo\n\nInvitee: Ana Reyes\nInvitee Email: ana.reyes@reyesfamilyclinic.example.test\n\nClinic/Hospital Name: Reyes Family Clinic\nCellphone/Contact Number: 0917 000 0101\n\nNeed to make changes to this event?\nCancel: https://calendly.example.test/cancellations/reyes-demo\nReschedule: https://calendly.example.test/reschedulings/reyes-demo\n\nPowered by Calendly.com",
         "organizer": "sales@soltech.example.test",
         "attendees": [
           {"email": "sales@soltech.example.test", "response_status": "accepted"},
@@ -128,20 +128,21 @@
       },
       {
         "id": "evt-calendly-villanueva-demo",
-        "summary": "SolTech Free 30-Minute Demo between SolTech Sales and Carlo Villanueva",
-        "description": "Event Name: SolTech Free 30-Minute Demo\n\nLocation: This is a Google Meet web conference.\nhttps://meet.example.test/sol-villanueva-demo\n\nClinic name: Villanueva Medical Clinic (Iloilo City)\nNumber of YAKAP patients: about 2,000\nInvitee time zone: Pacific Time - US & Canada\n\nNeed to make changes to this event?\nCancel: https://calendly.example.test/cancellations/villanueva-demo\nReschedule: https://calendly.example.test/reschedulings/villanueva-demo\n\nPowered by Calendly.com",
+        "summary": "30 Minute Meeting between SolTech Sales and Carlo Villanueva",
+        "description": "Event Name: 30 Minute Meeting\n\nLocation: This is a Google Meet web conference.\nhttps://meet.example.test/sol-villanueva-demo\n\nInvitee: Carlo Villanueva\nInvitee Email: carlo.villanueva@villanuevamedical.example.test\n\nGuests:\nlisa.manager@villanuevamedical.example.test\n\nClinic/Hospital Name: Villanueva Medical Clinic (Iloilo City)\nCellphone/Contact Number: 0917 000 0102\n\nNeed to make changes to this event?\nCancel: https://calendly.example.test/cancellations/villanueva-demo\nReschedule: https://calendly.example.test/reschedulings/villanueva-demo\n\nPowered by Calendly.com",
         "organizer": "sales@soltech.example.test",
         "attendees": [
           {"email": "sales@soltech.example.test", "response_status": "accepted"},
-          {"email": "carlo.villanueva@villanuevamedical.example.test", "response_status": "accepted"}
+          {"email": "carlo.villanueva@villanuevamedical.example.test", "response_status": "accepted"},
+          {"email": "lisa.manager@villanuevamedical.example.test", "response_status": "needsAction"}
         ],
         "start": {"date_time": "2026-12-03T17:00:00", "time_zone": "America/Los_Angeles"},
         "end": {"date_time": "2026-12-03T17:30:00", "time_zone": "America/Los_Angeles"}
       },
       {
         "id": "evt-calendly-pena-demo",
-        "summary": "SolTech Free 30-Minute Demo between SolTech Sales and Jose Peña",
-        "description": "Event Name: SolTech Free 30-Minute Demo\n\nLocation: This is a Google Meet web conference.\nhttps://meet.example.test/sol-pena-demo\n\nClinic name: Peña Pediatrics\nAnything we should prepare?: Paki-explain po yung offline mode at training.\n\nNeed to make changes to this event?\nCancel: https://calendly.example.test/cancellations/pena-demo\nReschedule: https://calendly.example.test/reschedulings/pena-demo\n\nPowered by Calendly.com",
+        "summary": "30 Minute Meeting between SolTech Sales and Jose Peña",
+        "description": "Event Name: 30 Minute Meeting\n\nLocation: This is a Google Meet web conference.\nhttps://meet.example.test/sol-pena-demo\n\nInvitee: Jose Peña\nInvitee Email: jose.pena@penapediatrics.example.test\n\nClinic/Hospital Name: Peña Pediatrics\nCellphone/Contact Number: 0917 000 0103\n\nNeed to make changes to this event?\nCancel: https://calendly.example.test/cancellations/pena-demo\nReschedule: https://calendly.example.test/reschedulings/pena-demo\n\nPowered by Calendly.com",
         "organizer": "sales@soltech.example.test",
         "attendees": [
           {"email": "sales@soltech.example.test", "response_status": "accepted"},
@@ -238,8 +239,8 @@
       "kind": "add_event",
       "event": {
         "id": "evt-calendly-tan-demo",
-        "summary": "SolTech Free 30-Minute Demo between SolTech Sales and Grace Tan",
-        "description": "Event Name: SolTech Free 30-Minute Demo\n\nLocation: This is a Google Meet web conference.\nhttps://meet.example.test/sol-tan-demo\n\nClinic name: Sunrise Family Health Center\nNumber of YAKAP patients: around 900\nHow did you hear about us?: Facebook\n\nNeed to make changes to this event?\nCancel: https://calendly.example.test/cancellations/tan-demo\nReschedule: https://calendly.example.test/reschedulings/tan-demo\n\nPowered by Calendly.com",
+        "summary": "30 Minute Meeting between SolTech Sales and Grace Tan",
+        "description": "Event Name: 30 Minute Meeting\n\nLocation: This is a Google Meet web conference.\nhttps://meet.example.test/sol-tan-demo\n\nInvitee: Grace Tan\nInvitee Email: grace.tan@sunrisefamilyhealth.example.test\n\nClinic/Hospital Name: Sunrise Family Health Center\nCellphone/Contact Number: 0917 000 0104\n\nNeed to make changes to this event?\nCancel: https://calendly.example.test/cancellations/tan-demo\nReschedule: https://calendly.example.test/reschedulings/tan-demo\n\nPowered by Calendly.com",
         "organizer": "sales@soltech.example.test",
         "attendees": [
           {"email": "sales@soltech.example.test", "response_status": "accepted"},

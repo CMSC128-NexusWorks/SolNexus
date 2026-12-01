@@ -108,6 +108,32 @@ def test_all_day_and_other_time_zone_events_render_like_google(state):
     assert us_demo["start"] == {"dateTime": "2026-12-03T17:00:00-08:00", "timeZone": "America/Los_Angeles"}
 
 
+def test_bookings_carry_soltechs_required_form_answers_and_the_invitee_among_the_attendees(state):
+    # SolTech's Calendly form requires Name, Email, Clinic/Hospital Name and Cellphone/Contact Number. The master's
+    # parser reads these lines (layout assumed until the SNX-72 live check), so every booking must carry them.
+    apply_all_scripted_changes(state)  # includes the Sunrise booking added later
+    bookings = {key: e.resource for key, e in state.calendar.events.items() if key.startswith("evt-calendly")}
+
+    assert len(bookings) == 4
+    for resource in bookings.values():
+        lines = resource["description"].splitlines()
+        answers = dict(line.split(": ", 1) for line in lines if ": " in line)
+        assert {"Invitee", "Invitee Email", "Clinic/Hospital Name", "Cellphone/Contact Number"} <= answers.keys()
+        assert answers["Invitee Email"] in {attendee["email"] for attendee in resource["attendees"]}
+
+
+def test_a_booking_with_a_guest_has_two_external_attendees(state):
+    # The case that breaks a "single external attendee" identity rule: the identity must be the invitee.
+    resource = state.calendar.events["evt-calendly-villanueva-demo"].resource
+    external = sorted(a["email"] for a in resource["attendees"] if not a["email"].endswith("@soltech.example.test"))
+
+    assert external == [
+        "carlo.villanueva@villanuevamedical.example.test",
+        "lisa.manager@villanuevamedical.example.test",
+    ]
+    assert "Guests:\nlisa.manager@villanuevamedical.example.test" in resource["description"]
+
+
 def test_organizer_and_self_flags_appear_only_when_true(state):
     resource = state.calendar.events["evt-calendly-reyes-demo"].resource
     by_email = {attendee["email"]: attendee for attendee in resource["attendees"]}

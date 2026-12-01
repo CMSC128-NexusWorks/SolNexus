@@ -47,13 +47,20 @@ replayed message whose bytes differ as a discrepancy.
 
 ### Calendar events
 
-All bookings follow Calendly's real output: the title "SolTech Free 30-Minute Demo between SolTech Sales and <invitee>",
-a Meet link, the invitee's form answers, cancel/reschedule links and the marker "Powered by Calendly.com".
+Bookings carry the answers to **SolTech's real booking form** (Calendly, "Book your free demo"): Name, Email,
+Clinic/Hospital Name and Cellphone/Contact Number, all required, plus optional guests. Each description has the event
+name ("30 Minute Meeting"), a Meet link, `Invitee:` / `Invitee Email:` lines, a `Guests:` list when there are guests,
+the two form answers, cancel/reschedule links and the marker "Powered by Calendly.com". Contact numbers are
+placeholders (`0917 000 01xx`).
+
+**The description layout is assumed, not yet verified.** Calendly writes the invitee's answers into the Google event
+it creates, but the exact layout on SolTech's account must be checked on the live account (SNX-72; calendar contract,
+"SolTech's booking form"). When it is, update these four descriptions to match, since the master's parser reads them.
 
 | ID | When | Kind | Should the master ingest it? |
 |---|---|---|---|
 | `evt-calendly-reyes-demo` | 2026-12-02 10:00 Manila (rescheduled to 12-04 15:00) | Calendly demo | Yes: external attendee |
-| `evt-calendly-villanueva-demo` | 2026-12-03 17:00 Los Angeles (= 12-04 09:00 Manila) | Calendly demo, other time zone | Yes |
+| `evt-calendly-villanueva-demo` | 2026-12-03 17:00 Los Angeles (= 12-04 09:00 Manila) | Calendly demo, other time zone, **with a guest** (the clinic manager) | Yes. Two external attendees, but the identity is the invitee, never the guest |
 | `evt-calendly-pena-demo` | 2026-12-03 14:00 Manila (cancelled) | Calendly demo | Yes, including the cancellation |
 | `evt-northpoint-onboarding-day` | 2026-12-07, all day | Onboarding visit | Yes |
 | `evt-northpoint-golive-weekly` | Weekly from 2026-12-02 14:00 Manila, 4 times (12-16 cancelled) | Recurring series | Yes, as 4 occurrences |
