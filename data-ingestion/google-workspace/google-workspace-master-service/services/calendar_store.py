@@ -152,6 +152,10 @@ def _resolve(cur: Cursor, version: CalendarEventVersion, version_id: Any, job_ru
         old_basis, old_clinic, old_status, resolved_by, basis_participant = current
         if (
             version.event_status == "cancelled"  # a cancellation does not change who booked
+            # A live version without an invitee (the organizer removed every external attendee) names nobody
+            # else, so it changes nothing either: the decision stays with the version that named the person,
+            # and a later version naming them again matches that basis instead of re-resolving.
+            or version.external_participant_id is None
             or version.external_participant_id == basis_participant
             or resolved_by is not None  # a staff decision is never overwritten by ingestion
         ):

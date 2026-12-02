@@ -246,6 +246,22 @@ def test_a_later_version_naming_a_different_invitee_is_resolved_again(db, people
     assert (status, reason, basis_participant, events) == ("needs_review", "no_match", other, 2)
 
 
+def test_a_live_version_without_an_invitee_keeps_the_events_link(db, people):
+    # The organizer removed every external attendee: Google sends a confirmed version naming nobody. It is stored
+    # (the event is already in bronze) but must not unlink the booking, nor make the invitee look new next time.
+    clinic_id = confirm_identity(db, people)
+    store(db, version(people, etag='"1"'))
+    only_staff = [{"email": people["account"], "organizer": True}]
+
+    emptied = store(db, version(people, etag='"2"', attendees=only_staff))
+    restored = store(db, version(people, etag='"3"'))
+
+    assert "re_resolved" not in emptied and "re_resolved" not in restored
+    status, _, clinic, basis_participant, events = resolution_of(db, people)
+    assert (status, clinic, basis_participant, events) == ("linked", clinic_id, people["invitee"], 1)
+    assert versions_of(db, people) == 3
+
+
 def test_a_staff_decision_is_not_overwritten_by_a_later_version(db, people):
     store(db, version(people, etag='"1"'))
     query(
