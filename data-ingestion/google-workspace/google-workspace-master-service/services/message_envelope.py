@@ -59,3 +59,19 @@ class QuarantinedMessage:
             reason,
             envelope.raw_payload_bytes,
         )
+
+
+@dataclass(frozen=True)
+class SelectionSkip:
+    """A message selection decided not to ingest (SNX-77): only the decision, never the message's content.
+
+    Recorded in app.message_selection_skips in the same transaction as the page it was listed on, so the page's
+    skips and stored messages commit (or roll back) together with the checkpoint.
+    """
+
+    source_channel: str
+    source_account_id: str
+    source_message_id: str
+    source_thread_id: str | None
+    rule_code: str
+    rules_version: str

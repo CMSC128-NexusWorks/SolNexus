@@ -11,6 +11,10 @@ next run fetches the page again instead of skipping it.
 Poison messages: a message PostgreSQL rejects (e.g. a value a constraint or jsonb refuses) is rolled
 back to a per-message savepoint and quarantined, so one bad message cannot fail every future run.
 Connection-level errors are NOT caught: they abort the page and the run retries it later.
+
+Selection skips (SNX-77): a message selection skipped is recorded in app.message_selection_skips in the same
+transaction, without its content. The table is unique per (account, message, rules version), so a replayed page
+records nothing twice, and a new rules version records its own decision.
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from psycopg2.extras import Json
 
 from services.checkpoints import Checkpoint, save_checkpoint
 from services.identity_lookup import active_mappings, candidate_clinics, jsonb_safe
-from services.message_envelope import MessageEnvelope, QuarantinedMessage
+from services.message_envelope import MessageEnvelope, QuarantinedMessage, SelectionSkip
 from services.message_resolution import Resolution, decide, opens_inquiry
 
 log = logging.getLogger(__name__)
@@ -44,19 +48,23 @@ class StoreOutcome(enum.StrEnum):
 
 def store_page(
     conn: Connection,
-    items: Iterable[MessageEnvelope | QuarantinedMessage],
+    items: Iterable[MessageEnvelope | QuarantinedMessage | SelectionSkip],
     job_run_id: str,
     checkpoint: Checkpoint | None = None,
 ) -> Counter[str]:
     """Store one page atomically and return counts per outcome plus 'inquiries_opened'.
 
-    items are envelopes, plus QuarantinedMessage records for messages the connector could not parse.
-    job_run_id identifies the run in app.message_resolution_events (the system actor).
+    items are envelopes, plus QuarantinedMessage records for messages the connector could not parse and
+    SelectionSkip records for messages selection skipped. Skips are not counted here: the sync counts every
+    decision per rule, including the skips. job_run_id identifies the run in the audit and skip tables.
     """
     counts: Counter[str] = Counter()
     try:
         with conn.cursor() as cur:
             for item in items:
+                if isinstance(item, SelectionSkip):
+                    record_skip(cur, item, job_run_id)
+                    continue
                 if isinstance(item, QuarantinedMessage):
                     outcome, opened_inquiry = quarantine(cur, item, job_run_id), False
                 else:
@@ -108,6 +116,29 @@ def quarantine(cur: Cursor, item: QuarantinedMessage, job_run_id: str) -> StoreO
     )
     log.warning("Quarantined a %s message (%s)", item.source_channel, item.reason)
     return StoreOutcome.QUARANTINED
+
+
+def record_skip(cur: Cursor, skip: SelectionSkip, job_run_id: str) -> None:
+    """Record a skip decision. A replay under the same rules version keeps the first record (and its job_run_id)."""
+    cur.execute(
+        """
+        INSERT INTO app.message_selection_skips (
+            source_channel, source_account_id, source_message_id, source_thread_id, rule_code, rules_version,
+            job_run_id
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT ON CONSTRAINT message_selection_skips_decision_key DO NOTHING
+        """,
+        (
+            skip.source_channel,
+            skip.source_account_id,
+            skip.source_message_id,
+            skip.source_thread_id,
+            skip.rule_code,
+            skip.rules_version,
+            job_run_id,
+        ),
+    )
 
 
 def store_envelope(cur: Cursor, envelope: MessageEnvelope, job_run_id: str) -> tuple[StoreOutcome, bool]:
