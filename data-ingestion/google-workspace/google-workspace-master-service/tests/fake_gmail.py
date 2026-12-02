@@ -5,6 +5,10 @@ Unit and integration tests both use it; the contract tests use the mock Google s
 
 from __future__ import annotations
 
+import base64
+from email import policy
+from email.parser import BytesParser
+
 from services.gmail_client import HistoryExpired
 from services.google_api import GoogleRetriesExhausted
 
@@ -25,7 +29,8 @@ class FakeMailbox:
         self.fail_on_list_call: int | None = None
         self.history_expired = False
         self.list_calls = 0
-        self.fetched: list[str] = []
+        self.fetched: list[str] = []  # raw downloads
+        self.metadata_fetched: list[str] = []
         self.queries: list[tuple] = []
 
     def add(self, message: dict) -> None:
@@ -51,6 +56,22 @@ class FakeMailbox:
     def get_raw_message(self, message_id):
         self.fetched.append(message_id)
         return self.messages.get(message_id)
+
+    def get_message_metadata(self, message_id, headers):
+        """format=metadata: labels and the named headers (case-insensitive), read from the stored raw bytes."""
+        self.metadata_fetched.append(message_id)
+        message = self.messages.get(message_id)
+        if message is None:
+            return None
+        raw = base64.urlsafe_b64decode(message["raw"] + "=" * (-len(message["raw"]) % 4))
+        parsed = BytesParser(policy=policy.default).parsebytes(raw, headersonly=True)
+        wanted = {name.lower() for name in headers}
+        return {
+            "id": message["id"],
+            "threadId": message["threadId"],
+            "labelIds": list(message["labelIds"]),
+            "payload": {"headers": [{"name": n, "value": str(v)} for n, v in parsed.items() if n.lower() in wanted]},
+        }
 
     def _page(self, ids, page_token):
         self.list_calls += 1

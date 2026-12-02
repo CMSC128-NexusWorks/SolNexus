@@ -16,13 +16,17 @@ def rfc822(
     subject: str = "Question about SolTech EMR",
     body: str = "Hello, we would like a demo.",
     cc: str | None = None,
+    headers: dict[str, str] | None = None,
 ) -> bytes:
+    """headers: extra ones selection reads (SNX-77), e.g. {"Auto-Submitted": "auto-replied"}."""
     message = EmailMessage()
     message["From"] = sender
     message["To"] = to
     if cc:
         message["Cc"] = cc
     message["Subject"] = subject
+    for name, value in (headers or {}).items():
+        message[name] = value
     message.set_content(body)
     return message.as_bytes()
 

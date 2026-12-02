@@ -87,3 +87,30 @@ def test_api_root_is_configurable_so_the_client_can_target_the_mock():
     gmail.get_profile()
 
     assert calls == ["http://google-workspace-mock:8090/gmail/v1/users/me/profile"]
+
+
+# --- format=metadata (SNX-77) ---
+
+
+def test_metadata_asks_only_for_the_named_headers_as_a_repeated_parameter():
+    calls = []
+
+    class RecordingSession:
+        def get(self, url, params=None, timeout=None):
+            calls.append((url, params))
+            return response(200, {"id": "m1", "threadId": "t1", "labelIds": ["INBOX"], "payload": {"headers": []}})
+
+    gmail = GmailClient(RecordingSession(), api_root="https://gmail.test/gmail/v1/users/me")
+
+    gmail.get_message_metadata("m1", ("From", "List-Id"))
+
+    url, params = calls[0]
+    assert url == "https://gmail.test/gmail/v1/users/me/messages/m1"
+    # A list: requests sends it as metadataHeaders=From&metadataHeaders=List-Id, the form Gmail expects.
+    assert params == {"format": "metadata", "metadataHeaders": ["From", "List-Id"]}
+
+
+def test_metadata_of_a_message_deleted_after_listing_is_none():
+    gmail, _, _ = client(error(404, "notFound"))
+
+    assert gmail.get_message_metadata("gone", ("From",)) is None

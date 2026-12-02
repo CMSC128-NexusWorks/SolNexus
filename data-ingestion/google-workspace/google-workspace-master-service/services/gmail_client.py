@@ -1,4 +1,4 @@
-"""Thin, read-only Gmail REST client: the four Gmail calls the connector needs.
+"""Thin, read-only Gmail REST client: the five Gmail calls the connector needs.
 
 Retries, OAuth and error classification come from google_api, shared with the Calendar client. This
 module only knows Gmail's endpoints and what a 404 means for each of them.
@@ -7,7 +7,7 @@ module only knows Gmail's endpoints and what a 404 means for each of them.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import requests
@@ -96,6 +96,15 @@ class GmailClient:
                 if message_id not in ids:  # one message can appear in several history records
                     ids.append(message_id)
         return ids, body.get("nextPageToken"), body["historyId"]
+
+    def get_message_metadata(self, message_id: str, headers: Sequence[str]) -> dict[str, Any] | None:
+        """The message's labels and only the named headers (format=metadata), or None if it was deleted after being
+        listed. Gmail selection (SNX-77) decides from this, so a skipped message's body is never downloaded."""
+        try:
+            # A list is sent as a repeated parameter (metadataHeaders=From&metadataHeaders=To...), as Gmail expects.
+            return self._api.get(f"/messages/{message_id}", {"format": "metadata", "metadataHeaders": list(headers)})
+        except GoogleNotFound:
+            return None
 
     def get_raw_message(self, message_id: str) -> dict[str, Any] | None:
         """The message in format=raw, or None if it was deleted after being listed."""
