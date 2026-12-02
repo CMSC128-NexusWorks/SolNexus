@@ -14,6 +14,26 @@ LIVE_LINK = """JOIN app.message_resolutions r ON r.raw_message_id = m.raw_messag
  AND a.source_channel = m.source_channel AND a.source_account_id = m.source_account_id
  AND a.external_participant_id = m.external_participant_id AND a.revoked_at IS NULL"""
 
+# The same live check for a calendar event (SNX-74, google-calendar-v1.md "API and dashboard"): its resolution is
+# linked to the clinic AND the active mapping for its identity key names that clinic. A calendar event resolves through
+# the Gmail identity key of the same account, hence source_channel 'gmail'. Applied to silver.meetings rows (m).
+CALENDAR_LIVE_LINK = """JOIN app.calendar_event_resolutions r ON r.source_account_id = m.source_account_id
+ AND r.source_calendar_id = m.source_calendar_id AND r.source_event_id = m.source_event_id
+ AND r.resolution_status = 'linked'
+ JOIN app.clinic_source_identities a ON a.clinic_id = r.clinic_id
+ AND a.source_channel = 'gmail' AND a.source_account_id = m.source_account_id
+ AND a.external_participant_id = m.external_participant_id AND a.revoked_at IS NULL"""
+
+# An open inquiry's meetings: same identity key, and no live clinic link (which would make it the clinic's).
+INQUIRY_MEETING = """JOIN app.lead_inquiries i ON i.state = 'open' AND i.source_channel = 'gmail'
+ AND i.source_account_id = m.source_account_id AND i.external_participant_id = m.external_participant_id"""
+NO_LIVE_CLINIC_LINK = """NOT EXISTS (SELECT 1 FROM app.calendar_event_resolutions r
+ JOIN app.clinic_source_identities a ON a.clinic_id = r.clinic_id AND a.source_channel = 'gmail'
+ AND a.source_account_id = r.source_account_id AND a.revoked_at IS NULL
+ WHERE r.source_account_id = m.source_account_id AND r.source_calendar_id = m.source_calendar_id
+ AND r.source_event_id = m.source_event_id AND r.resolution_status = 'linked'
+ AND a.external_participant_id = m.external_participant_id)"""
+
 FIELDS = [
     "contact_person",
     "contact_number",
@@ -31,14 +51,35 @@ FIELDS = [
 INQUIRY_FIELDS = FIELDS[:7]
 
 
+# Follow-up signals (lead-follow-up-v1.md) as of the last silver publication; null before a lead's first one.
+SNAPSHOT_SIGNALS = "s.intent, s.waiting_on, s.suggested_action"
+
+
 def effective_sql():
-    """Read-through keeps explicit clears and new records visible before the dbt refresh."""
+    """Read-through keeps explicit clears and new records visible before the dbt refresh.
+
+    Live: operational fields, last_contact_at and next_meeting_at (both re-check identity links at read time).
+    Snapshot (silver.leads, as of published_at): the follow-up signals and an inquiry's booking-form proposal.
+    """
     shared = ", ".join("c." + f for f in FIELDS)
     inquiry = ", ".join(
         "i." + f if f in INQUIRY_FIELDS else "NULL AS " + f for f in FIELDS
     )
     return f"""
-    WITH activity AS (
+    WITH upcoming AS (
+      -- Meetings that can be "next": not cancelled and still to start. Read live, like last_contact_at, so a
+      -- revoked mapping hides a booking at once; the rows themselves come from the last silver publication.
+      SELECT * FROM silver.meetings WHERE status <> 'cancelled' AND starts_at > now()
+    ), clinic_meetings AS (
+      SELECT r.clinic_id, min(m.starts_at) AS next_meeting_at
+      FROM upcoming m {CALENDAR_LIVE_LINK}
+      GROUP BY r.clinic_id
+    ), inquiry_meetings AS (
+      SELECT i.inquiry_id, min(m.starts_at) AS next_meeting_at
+      FROM upcoming m {INQUIRY_MEETING}
+      WHERE {NO_LIVE_CLINIC_LINK}
+      GROUP BY i.inquiry_id
+    ), activity AS (
       SELECT r.clinic_id, max(m.source_event_at) AS last_contact_at,
              array_agg(DISTINCT m.source_channel) AS channels,
              (array_agg(si.topic ORDER BY m.source_event_at DESC NULLS LAST,
@@ -52,15 +93,26 @@ def effective_sql():
         c.clinic_name, 'confirmed'::text AS clinic_name_state, {shared}, c.version,
         act.last_contact_at, coalesce(act.channels, ARRAY[]::text[]) AS channels,
         (s.lead_id IS NULL OR s.version <> c.version) AS pending_projection,
-        NULL::text AS next_action, ''::text AS search_identity, act.latest_topic
+        NULL::text AS next_action, ''::text AS search_identity, act.latest_topic,
+        cm.next_meeting_at, {SNAPSHOT_SIGNALS},
+        -- A clinic is confirmed: nothing is proposed for it.
+        NULL::text AS proposed_clinic_name, NULL::text AS proposed_contact_person,
+        NULL::text AS proposed_contact_number, NULL::text AS proposal_source
       FROM app.clinics c LEFT JOIN activity act USING(clinic_id)
+      LEFT JOIN clinic_meetings cm USING(clinic_id)
       LEFT JOIN silver.leads s ON s.lead_id=c.clinic_id AND s.record_type='clinic'
       UNION ALL
       SELECT i.inquiry_id, 'inquiry', NULL::uuid, NULL, 'unknown', {inquiry}, i.version,
         NULL::timestamptz, ARRAY[i.source_channel],
-        (s.lead_id IS NULL OR s.version <> i.version), 'request_clinic_name',
-        concat_ws(' ',i.source_channel,i.source_account_id,i.external_participant_id), NULL::text AS latest_topic
+        (s.lead_id IS NULL OR s.version <> i.version),
+        -- A booking inquiry's form named a clinic: staff confirm that proposal instead of emailing to ask.
+        CASE WHEN s.proposed_clinic_name IS NOT NULL THEN 'confirm_proposed_name' ELSE 'request_clinic_name' END,
+        concat_ws(' ',i.source_channel,i.source_account_id,i.external_participant_id,s.proposed_clinic_name),
+        NULL::text AS latest_topic,
+        im.next_meeting_at, {SNAPSHOT_SIGNALS},
+        s.proposed_clinic_name, s.proposed_contact_person, s.proposed_contact_number, s.proposal_source
       FROM app.lead_inquiries i
+      LEFT JOIN inquiry_meetings im USING(inquiry_id)
       LEFT JOIN silver.leads s ON s.lead_id=i.inquiry_id AND s.record_type='inquiry'
       WHERE i.state='open'
     )"""
