@@ -250,3 +250,26 @@ def test_a_cursor_from_another_lead_or_a_missing_lead_is_refused(db, signed_in, 
 
     assert stolen.status_code == 422 and stolen.json()["error"]["code"] == "invalid_cursor"
     assert missing.status_code == 404
+
+
+# --- GET /api/v1/leads/suggested (SNX-75) ---
+
+
+def test_suggested_follow_ups_list_leads_with_a_suggestion_in_the_rules_order(db, signed_in, staff):
+    clinic_id, _ = booked_clinic(db, staff["user_id"])  # an upcoming demo: demo_upcoming
+    identity, *_ = inquiry(db)  # the lead wrote last: reply_owed
+    quiet = clinic(db, name="No Evidence Clinic")  # nothing to suggest
+    publish(db)
+
+    first = signed_in.get("/api/v1/leads/suggested", params={"limit": 1}).json()
+    second = signed_in.get(
+        "/api/v1/leads/suggested", params={"limit": 1, "cursor": first["next_cursor"]}
+    ).json()
+
+    rows = first["items"] + second["items"]
+    assert [(row["lead_id"], row["suggested_action"]) for row in rows] == [
+        (str(clinic_id), "demo_upcoming"),
+        (str(identity), "reply_owed"),
+    ]
+    assert second["next_cursor"] is None and "published_at" in first
+    assert quiet not in {row["lead_id"] for row in rows}

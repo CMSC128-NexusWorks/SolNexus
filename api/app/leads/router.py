@@ -54,6 +54,14 @@ def needs_name(
     return repo.list_leads(conn, mode="needs-name", limit=limit, cursor=cursor)
 
 
+@router.get("/leads/suggested")
+def suggested(
+    conn: Db, limit: int = Query(default=50, ge=1, le=100), cursor: str | None = None
+):
+    """SNX-75: leads with a suggested follow-up (lead-follow-up-v1.md), in the rules' order."""
+    return repo.list_leads(conn, mode="suggested", limit=limit, cursor=cursor)
+
+
 @router.get("/pipeline/status")
 def pipeline_status(conn: Db):
     return repo.metadata(conn)

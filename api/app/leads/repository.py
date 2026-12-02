@@ -54,6 +54,9 @@ INQUIRY_FIELDS = FIELDS[:7]
 
 # Follow-up signals (lead-follow-up-v1.md) as of the last silver publication; null before a lead's first one.
 SNAPSHOT_SIGNALS = "s.intent, s.waiting_on, s.suggested_action"
+# The suggested actions in their rule order (lead-follow-up-v1.md), as one-character keys for keyset paging.
+SUGGESTED_ACTION_RANK = """(CASE suggested_action WHEN 'demo_upcoming' THEN '1' WHEN 'demo_follow_up' THEN '2'
+ WHEN 'reply_owed' THEN '3' WHEN 'suggest_close' THEN '4' WHEN 'prospect_quiet' THEN '5' END)"""
 
 
 def effective_sql():
@@ -184,6 +187,9 @@ def list_leads(
             "next_action_date::text",
             "coalesce(to_char(last_contact_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US'), '9999')",
         ] + sort
+    elif mode == "suggested":
+        # Suggested follow-ups in the lead follow-up contract's rule order, then by name (SNX-75).
+        sort = [SUGGESTED_ACTION_RANK] + sort
     keys = decode_cursor(cursor, scope, len(sort))
     params = dict(
         status=status,
@@ -208,6 +214,8 @@ def list_leads(
         )
     elif mode == "needs-name":
         where.append("record_type='inquiry' AND next_action_date IS NULL")
+    elif mode == "suggested":
+        where.append("suggested_action IS NOT NULL")
     if keys:
         params.update({f"k{i}": k for i, k in enumerate(keys)})
         where.append(
