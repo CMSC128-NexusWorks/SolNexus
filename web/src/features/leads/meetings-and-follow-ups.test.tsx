@@ -1,0 +1,146 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http } from "msw";
+import { describe, expect, it } from "vitest";
+
+import { BOOKING_INQUIRY_ID, businessDate } from "@/mocks/data";
+import { server } from "@/mocks/server";
+import { renderApp } from "@/test/render";
+
+const LAKESIDE = "10000000-0000-4000-8000-000000000003";
+
+/** The table row (tr) that holds a lead's link, for asserting on that row only. */
+function rowOf(region: HTMLElement, name: string) {
+  const row = within(region).getByRole("link", { name }).closest("tr");
+  if (!row) throw new Error(`no row for ${name}`);
+  return row;
+}
+
+/** SNX-75 user outcomes across the real router, query cache and HTTP client, against the mock API. */
+describe("SNX-75 meetings, booking inquiries and suggested follow-ups", () => {
+  it("shows the next meeting and the suggestion on lead rows", async () => {
+    renderApp("/?q=Lakeside");
+    const all = await screen.findByRole("region", { name: "All leads" });
+    await within(all).findByRole("link", { name: "Lakeside Diagnostics" });
+
+    const lakeside = rowOf(all, "Lakeside Diagnostics");
+    expect(within(lakeside).queryByText("None booked")).toBeNull();
+    expect(within(lakeside).getByText("Suggested: Demo coming up")).toBeInTheDocument();
+  });
+
+  it("shows a booking inquiry's proposed name with Confirm, and keeps Email to ask for email inquiries", async () => {
+    renderApp("/");
+    const needs = await screen.findByRole("region", { name: "Needs clinic name" });
+    await within(needs).findByRole("link", { name: "Brightside Family Clinic" });
+
+    const booking = rowOf(needs, "Brightside Family Clinic");
+    expect(within(booking).getByText("Proposed · from booking form")).toBeInTheDocument();
+    expect(
+      within(booking).getByRole("link", { name: "Confirm proposed name" }),
+    ).toBeInTheDocument();
+    expect(within(booking).queryByText("Email to ask")).toBeNull();
+    const email = rowOf(needs, "Clinic name unknown");
+    expect(within(email).getByRole("link", { name: "Email to ask" })).toBeInTheDocument();
+  });
+
+  it("lists suggested follow-ups in the rules' order, beside Due today", async () => {
+    renderApp("/");
+    const suggested = await screen.findByRole("region", { name: "Suggested follow-ups" });
+    await within(suggested).findByRole("link", { name: "Harborview Clinic" });
+
+    const names = within(suggested)
+      .getAllByRole("link")
+      .map((link) => link.textContent);
+    // demo_upcoming (by name, an unconfirmed inquiry sorts as "Clinic name unknown"), reply_owed, prospect_quiet
+    expect(names).toEqual([
+      "Brightside Family Clinic",
+      "Lakeside Diagnostics",
+      "Clinic name unknown",
+      "Harborview Clinic",
+    ]);
+    expect(within(suggested).getByText("Nudge the prospect")).toBeInTheDocument();
+    expect(within(suggested).getByText("Waiting on the prospect")).toBeInTheDocument();
+  });
+
+  it("accepts a suggestion as a reviewed, audited row edit, from the keyboard", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      http.patch("*/api/v1/inquiries/:id", async ({ request }) => {
+        sent.push(await request.clone().json());
+        // No response: the mock API's own handler answers.
+      }),
+    );
+    renderApp("/");
+    const suggested = await screen.findByRole("region", { name: "Suggested follow-ups" });
+    const accept = await within(suggested).findByRole("button", {
+      name: "Accept suggestion for Clinic name unknown",
+    });
+
+    accept.focus();
+    await userEvent.keyboard("{Enter}");
+    const form = screen.getByRole("form", { name: "Accept suggestion for Clinic name unknown" });
+    expect(within(form).getByLabelText("Next-action date")).toHaveValue(businessDate(0));
+    await userEvent.click(within(form).getByRole("button", { name: "Save follow-up" }));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      next_action_date: businessDate(0),
+      version: 1,
+      reason: "Accepted suggested follow-up: Reply owed",
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("form", { name: /Accept suggestion/ })).toBeNull(),
+    );
+  });
+
+  it("lists a lead's meetings, upcoming first, with cancelled and rescheduled ones written out", async () => {
+    renderApp(`/leads/${LAKESIDE}`);
+    const meetings = await screen.findByRole("region", { name: "Meetings" });
+
+    const upcoming = await within(meetings).findByRole("list", { name: "Upcoming meetings" });
+    expect(within(upcoming).getByText("Scheduled")).toBeInTheDocument();
+    expect(within(upcoming).getByText(/Rescheduled once/)).toBeInTheDocument();
+    const past = within(meetings).getByRole("list", { name: "Past and cancelled meetings" });
+    expect(within(past).getByText("Cancelled")).toBeInTheDocument();
+  });
+
+  it("confirms a booking inquiry from its booking, offering matching clinics first", async () => {
+    renderApp(`/leads/${BOOKING_INQUIRY_ID}`);
+    const form = await screen.findByRole("form", { name: "Confirm proposed clinic name" });
+    const link = await within(form).findByRole("radio", {
+      name: /Link to Seaside Dental & Medical/,
+    });
+    expect(within(form).getByText(/same phone number/)).toBeInTheDocument();
+    const name = within(form).getByLabelText("Clinic name");
+
+    // Linking keeps the existing clinic's name; creating restores the proposal for correction.
+    await userEvent.click(link);
+    expect(name).toHaveValue("Seaside Dental & Medical");
+    expect(name).toHaveAttribute("readonly");
+    await userEvent.click(within(form).getByRole("radio", { name: "Create a new clinic" }));
+    expect(name).toHaveValue("Brightside Family Clinic");
+    await userEvent.clear(name);
+    await userEvent.type(name, "Brightside Clinic");
+    await userEvent.type(within(form).getByLabelText("Reason"), "Booking form reviewed");
+    await userEvent.click(within(form).getByRole("checkbox"));
+    await userEvent.click(within(form).getByRole("button", { name: "Confirm clinic" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Brightside Clinic" }),
+    ).toBeInTheDocument();
+    const meetings = await screen.findByRole("region", { name: "Meetings" });
+    expect(await within(meetings).findByText("Scheduled")).toBeInTheDocument();
+  });
+
+  it("refuses to confirm without a reason and a reviewed booking", async () => {
+    renderApp(`/leads/${BOOKING_INQUIRY_ID}`);
+    const form = await screen.findByRole("form", { name: "Confirm proposed clinic name" });
+    await within(form).findByRole("radio", { name: "Create a new clinic" });
+
+    await userEvent.click(within(form).getByRole("button", { name: "Confirm clinic" }));
+
+    expect(within(form).getByRole("alert")).toHaveTextContent(
+      /give a reason and confirm your review/,
+    );
+  });
+});
