@@ -17,7 +17,15 @@ VITE_USE_MOCKS=true npm run dev
 
 In mock mode, **Mock scenario** selects loading, empty due, no search results (enter a search), API failure, expired session, failed/stale pipeline, and field validation. It remains accessible on sign-in for recovery and is absent with mocks disabled. Pipeline warnings use `/pipeline/status`; `published_at` belongs to Airflow's last successful swap. The UI exposes search and a single status filter, with no advanced date-filter control. A row's suggested interaction topic and operational next step have separate columns.
 
-**Meetings and booking inquiries (SNX-74)** are in the API client and the mock, ready for the dashboard (SNX-75). The mock has a booking inquiry (Brightside Family Clinic, proposed by its booking form), a clinic with a booked demo, `GET /leads/{lead_id}/meetings` and `GET /inquiries/{id}/clinic-matches`. Its confirmation follows the API's evidence rules: a booking from that inquiry's meetings confirms it and moves its meetings to the new clinic; email evidence is never faked into a success, and both kinds at once are refused. Shapes: [calendar contract, API and dashboard](../docs/contracts/google-calendar-v1.md#api-and-dashboard).
+**Meetings, booking inquiries and suggested follow-ups (SNX-75).**
+
+- Lead rows show **Next meeting**, and the suggested follow-up under the status.
+- A booking inquiry shows the clinic name its booking form proposed, labelled "Proposed · from booking form", with **Confirm proposed name** instead of "Email to ask". Email-only inquiries keep the email flow.
+- **Suggested follow-ups** sits beside Due today. **Accept suggestion** opens the proposed edit (status, next-action date, reason), which staff review before it is saved as a normal audited row edit.
+- A lead's page lists its **Meetings**: upcoming first, then past and cancelled. Statuses are written out, a cancellation is also struck through, and reschedules are spelled out, so nothing depends on colour.
+- A booking inquiry's page confirms the clinic from the booking. Matching existing clinics are offered first; linking keeps that clinic's name; a new clinic starts from the proposed name, which staff may correct. The email-reply confirmation stays available below.
+
+The mock serves all of it, and its confirmation follows the API's evidence rules: a booking from that inquiry's meetings confirms it; email evidence is never faked into a success. Shapes: [calendar contract, API and dashboard](../docs/contracts/google-calendar-v1.md#api-and-dashboard) and [lead follow-up contract](../docs/contracts/lead-follow-up-v1.md#api-and-dashboard).
 
 **Download leads** (above All leads) saves `GET /leads/export` as `solnexus-leads-<Manila date>.xlsx`, or `.csv` if the API sends CSV. It always exports every current lead; search and the status filter don't apply. The mock serves a synthetic CSV with the contract's columns. The real endpoint arrives with SNX-53.
 
