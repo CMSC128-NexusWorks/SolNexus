@@ -1,8 +1,10 @@
 # Gmail message selection contract — v1
 
-Status: **decided by the Product Owner on November 29, 2026**; implementation is
-[SNX-77](https://jemarcobriz123-1788442076746.atlassian.net/browse/SNX-77). This document defines behavior; it does
-not claim the feature is implemented.
+Status: **decided by the Product Owner on November 29, 2026**; implemented in
+[SNX-77](https://jemarcobriz123-1788442076746.atlassian.net/browse/SNX-77) and proven against the mock Google server.
+The live category check (rule 6) is still open (see [Open items](#open-items)). Two points the first draft left open
+were settled during implementation, before v1 shipped, so they are part of v1: [label-only mode's rule
+code](#label-only-mode) and [a message with no participant](#rules-v1) (rule 4).
 
 ## Why selection
 
@@ -44,9 +46,14 @@ headers: `From`, `To`, `Cc`, `Bcc`, `List-Unsubscribe`, `List-Id`, `Precedence`,
 rules, and only an included message is then fetched with `format=raw` and stored. The full sync (`messages.list` with
 `GMAIL_BACKFILL_QUERY`) uses the same per-message path, so both modes select identically.
 
+**Order.** Rule 1 needs a thread's first message decided before its replies. `history.list` is already oldest first;
+`messages.list` is newest first, so a full sync lists every page (IDs only) before deciding anything, then decides
+oldest first. A failure while listing therefore stores nothing, and the next run lists again.
+
 **Participants** are the addresses in `From`, `To`, `Cc` and, when present on mail SolTech sent, `Bcc`, compared in
 canonical lowercase. A participant is **internal** when its domain is in `GOOGLE_INTERNAL_DOMAINS` (the same setting
-the [calendar contract](google-calendar-v1.md#selection-decided) uses), and **external** otherwise.
+the [calendar contract](google-calendar-v1.md#selection-decided) uses), or when it is the connected mailbox's own
+address whatever that setting says, and **external** otherwise.
 
 ## Rules (v1)
 
@@ -56,10 +63,10 @@ records, scan counts and the selected message's `parsed_payload`.
 | # | Code | Matches when | Decision |
 |---|---|---|---|
 | 0 | `not_exchanged_mail` | The message has a `DRAFT`, `SPAM`, `TRASH` or `CHAT` label (existing behavior) | Skip |
-| 1 | `known_thread` | `bronze.raw_messages` already holds a message with this `(account, thread ID)` | Include |
+| 1 | `known_thread` | `bronze.raw_messages` already holds a message with this `(account, thread ID)`, or this run has already included one | Include |
 | 2 | `known_participant` | An external participant is the identity of an active staff-confirmed mapping, or of an open inquiry, or equals a clinic's email in `app.clinics` (canonical comparison) for this account | Include |
 | 3 | `include_label` | `GMAIL_INCLUDE_LABEL_ID` is set and the message carries that label | Include |
-| 4 | `internal_only` | Every participant is internal | Skip |
+| 4 | `internal_only` | Every participant is internal, or the message has no participant at all | Skip |
 | 5 | `automated` | Any of: a `List-Unsubscribe` or `List-Id` header; `Precedence` is `bulk`, `list` or `junk`; `Auto-Submitted` is present and not `no`; the sender's local part is `noreply`, `no-reply`, `donotreply`, `do-not-reply`, `mailer-daemon` or `postmaster` | Skip |
 | 6 | `gmail_category` | The message has a `CATEGORY_PROMOTIONS`, `CATEGORY_SOCIAL`, `CATEGORY_UPDATES` or `CATEGORY_FORUMS` label | Skip |
 | 7 | `excluded_sender` | Every external participant matches `GMAIL_EXCLUDED_SENDERS` | Skip |
@@ -69,8 +76,11 @@ Notes on the order:
 
 - Rules 1 to 3 come **before** the noise rules on purpose. A known clinic's out-of-office reply (`Auto-Submitted`), a
   client writing from a mailing tool, or a known person's mail that Gmail filed under Updates is still included.
-- Rule 1 adds later messages to a conversation that is already stored. It does not go back for earlier messages of
-  that thread that were skipped, for example the newsletter a clinic replied to.
+- Rule 1 adds later messages to a conversation that is already stored. Incremental sync does not go back for earlier
+  messages of that thread that were skipped, for example the newsletter a clinic replied to. A later full sync
+  decides them again (skipped mail is not in bronze), and then rule 1 includes them.
+- Rule 4 also skips a message without a single address in `From`, `To`, `Cc` or `Bcc`: with nobody to talk to, it
+  cannot be client communication.
 - Calendly booking emails are skipped by rule 5 (sent from a no-reply address with automation headers).
   [Calendar ingestion](google-calendar-v1.md) already records the booking itself, including the form answers, *if*
   Calendly writes them into the Google event (verified in SNX-72). If it does not, those notification emails become
@@ -86,7 +96,8 @@ matches and the other rules still apply. Record the result as evidence in the im
 
 `GMAIL_LABEL_ID`, when set, keeps its existing meaning: **only messages carrying that label are candidates** (passed
 as the label filter to both listing calls). In this mode a candidate is included unless rule 0 skips it, and rules 1
-to 8 are not applied: staff labelled it deliberately. It is off by default.
+to 8 are not applied: staff labelled it deliberately. An included candidate records the rule code `label_only` and
+counts as `included_label_only`. It is off by default.
 
 ## Configuration
 
@@ -109,7 +120,8 @@ its order or its header list is a new version, documented in a new revision of t
 **Included messages** record their rule in `parsed_payload.selection`: `{"rule": "<code>", "rules_version": "v1"}`.
 Like the rest of `parsed_payload`, this is a query aid, not evidence.
 
-**Skipped messages** get one row in `app.message_selection_skips`, append-only:
+**Skipped messages**, rule 0 included, get one row in `app.message_selection_skips`, append-only, written in the
+same transaction as the page they were listed on:
 
 | Column | Meaning |
 |---|---|
@@ -125,9 +137,12 @@ It is unique on `(source_account_id, source_message_id, rules_version)`, so repl
 nothing. There are **no addresses, subjects, snippets or bodies** in this table, or in logs.
 
 **Scan counts** add one flat key per rule, alongside the existing counts: `included_known_thread`,
-`included_known_participant`, `included_include_label`, `included_external_contact`, `skipped_internal_only`,
+`included_known_participant`, `included_include_label`, `included_external_contact`, `included_label_only`,
+`skipped_internal_only`,
 `skipped_automated`, `skipped_gmail_category`, `skipped_excluded_sender`. The existing `skipped_by_label` keeps its
-meaning (rule 0). The counts reach `app.ingestion_scans`, `app.pipeline_runs` and the dashboard's run status.
+meaning (rule 0), and `deleted_before_fetch` also counts a message deleted between its metadata and its download.
+Skipped messages are decided again by every full sync (they are not in bronze), so their counts repeat; the skip table
+keeps one row per rules version. The counts reach `app.ingestion_scans`, `app.pipeline_runs` and the dashboard's run status.
 
 ## Changing the rules later
 
@@ -146,7 +161,10 @@ the noise rules are deliberately conservative.
 ## Test data
 
 The [mock Google server's](../../data-ingestion/google-workspace/google-workspace-mock-server/README.md) synthetic
-dataset gains one case per rule, all with invented names and `example.test` addresses:
+dataset has these cases, all with invented names and `example.test` addresses
+([datasets/README.md](../../data-ingestion/google-workspace/google-workspace-mock-server/datasets/README.md) lists them
+by message ID). The contract tests (`contract-tests/test_gmail_sync_against_mock.py`) check each one over HTTP; the
+known clinic under Updates arrives as a new message through the mock's controls, after a first sync made her known:
 
 | Case | Expected |
 |---|---|
@@ -165,7 +183,7 @@ dataset gains one case per rule, all with invented names and `example.test` addr
 
 | Item | Owner |
 |---|---|
-| Live check: are `CATEGORY_*` labels applied with inbox tabs off? | Implementation ticket |
+| Live check: are `CATEGORY_*` labels applied with inbox tabs off? Run the SNX-21 probe's `--category-check` ([api/spikes/README.md](../../api/spikes/README.md#gmail-category-live-check-snx-77)) | SNX-77, on the live synthetic account |
 | Do Calendly's form answers reach the Google event? If not, include Calendly notification emails | SNX-72 live check |
 | SolTech's real `GOOGLE_INTERNAL_DOMAINS` and first `GMAIL_EXCLUDED_SENDERS` list (set per environment, never committed) | Product Owner, with SolTech |
 | Whether a staff-editable exclusion list is needed (only if the settings change often) | Revisit after a month of skip counts |
