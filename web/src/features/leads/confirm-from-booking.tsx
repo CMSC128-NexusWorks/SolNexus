@@ -43,8 +43,15 @@ export function ConfirmFromBooking({ row }: { row: LeadRow }) {
   const mutation = useClinicConfirmation(row.lead_id, (lead) =>
     navigate(`/leads/${lead.lead_id}`, { replace: true }),
   );
-  // The latest booking that named a clinic is the evidence unless staff pick another.
-  const booking = chosenBooking || bookings[0]?.booking_event_id || "";
+  // Unless staff pick another, the evidence is the booking whose form proposed the name being confirmed: the latest
+  // booked one with that name, as silver takes the proposal from the inquiry's latest booking. The list itself comes
+  // in meeting order (upcoming first), which is not booking order, so it is sorted here rather than taking the first.
+  const byBookedAt = [...bookings].sort((a, b) =>
+    (b.booked_at ?? "").localeCompare(a.booked_at ?? ""),
+  );
+  const proposedBooking =
+    byBookedAt.find((m) => m.proposed_clinic_name === row.proposed_clinic_name) ?? byBookedAt[0];
+  const booking = chosenBooking || proposedBooking?.booking_event_id || "";
   const linked = matches.data?.items.find((m) => m.clinic_id === target);
 
   function choose(value: string) {

@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http } from "msw";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
 import { BOOKING_INQUIRY_ID, businessDate } from "@/mocks/data";
@@ -130,6 +130,56 @@ describe("SNX-75 meetings, booking inquiries and suggested follow-ups", () => {
     ).toBeInTheDocument();
     const meetings = await screen.findByRole("region", { name: "Meetings" });
     expect(await within(meetings).findByText("Scheduled")).toBeInTheDocument();
+  });
+
+  it("cites the booking whose form proposed the name, not the meeting that comes first", async () => {
+    // Two bookings: the older one ("Old Clinic") starts sooner, so the API lists it first; the newer one's form
+    // proposed the name the inquiry shows. The default evidence must be the newer one.
+    const meeting = (id: string, startsInDays: number, bookedDaysAgo: number, clinic: string) => ({
+      meeting_id: `60000000-0000-4000-8000-00000000009${id}`,
+      status: "scheduled",
+      starts_at: new Date(Date.now() + startsInDays * 86_400_000).toISOString(),
+      ends_at: null,
+      event_timezone: "Asia/Manila",
+      booked_at: new Date(Date.now() - bookedDaysAgo * 86_400_000).toISOString(),
+      last_changed_at: null,
+      reschedule_count: 0,
+      is_calendly: true,
+      booking_event_id: `51000000-0000-4000-8000-00000000009${id}`,
+      proposed_clinic_name: clinic,
+    });
+    const sent: { booking_event_id?: string }[] = [];
+    server.use(
+      http.get("*/api/v1/leads/:leadId/meetings", ({ params }) =>
+        params.leadId === BOOKING_INQUIRY_ID
+          ? HttpResponse.json({
+              as_of: new Date().toISOString(),
+              published_at: new Date().toISOString(),
+              lead_id: BOOKING_INQUIRY_ID,
+              clinic_id: null,
+              next_cursor: null,
+              items: [
+                meeting("1", 1, 9, "Old Clinic"),
+                meeting("2", 5, 1, "Brightside Family Clinic"),
+              ],
+            })
+          : undefined,
+      ),
+      http.post("*/api/v1/inquiries/:id/confirm-clinic", async ({ request }) => {
+        sent.push((await request.clone().json()) as { booking_event_id?: string });
+      }),
+    );
+    renderApp(`/leads/${BOOKING_INQUIRY_ID}`);
+    const form = await screen.findByRole("form", { name: "Confirm proposed clinic name" });
+    await within(form).findByRole("radio", { name: "Create a new clinic" });
+    await within(form).findAllByText(/form: Brightside Family Clinic/);
+
+    await userEvent.type(within(form).getByLabelText("Reason"), "Booking form reviewed");
+    await userEvent.click(within(form).getByRole("checkbox"));
+    await userEvent.click(within(form).getByRole("button", { name: "Confirm clinic" }));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].booking_event_id).toBe("51000000-0000-4000-8000-000000000092");
   });
 
   it("refuses to confirm without a reason and a reviewed booking", async () => {
