@@ -90,6 +90,8 @@ The master's other settings: [its configuration table](../data-ingestion/google-
 | `silver.meetings` | Calendar event at its latest version: status, latest time, `booked_at`, `reschedule_count`, linked like messages (SNX-73, [calendar contract](../docs/contracts/google-calendar-v1.md#silver)) | `bronze.raw_calendar_events`, event resolutions, mappings, inquiries |
 | `silver.leads` | Confirmed clinic or open inquiry, with follow-up signals: who is waiting, next and last meeting, intent, a suggested action, and for booking inquiries the form's proposed clinic details (SNX-73, [lead follow-up contract](../docs/contracts/lead-follow-up-v1.md)) | `app`, plus the two tables above |
 
+The API reads all three tables (lead rows and meetings since SNX-74). When deploying a version that adds a silver table, run `transform_bronze_to_silver` once before the API serves traffic; until then the lead endpoints fail on the missing table.
+
 **"Now" is the snapshot time.** Every time rule (an upcoming meeting, how long a lead has waited) is evaluated at the build's snapshot time, the same moment recorded as `published_at`, passed to dbt as the `as_of` variable. A local `dbt build` without it uses the current time.
 
 **Follow-up thresholds** are dbt variables with proposed defaults awaiting SolTech's answers. Override them per environment without a code change:
