@@ -174,6 +174,11 @@ services:
       # Google's addresses by default. To run against the mock instead, set both to the mock's, e.g.
       # http://google-workspace-mock:8090/gmail/v1/users/me and http://google-workspace-mock:8090/token.
       GOOGLE_GMAIL_API_ROOT: ${GOOGLE_GMAIL_API_ROOT:-https://gmail.googleapis.com/gmail/v1/users/me}
+      GOOGLE_CALENDAR_API_ROOT: ${GOOGLE_CALENDAR_API_ROOT:-https://www.googleapis.com/calendar/v3}
+      # Calendar scans (SNX-72): who is internal, which calendar, how far back the first sync reads.
+      GOOGLE_INTERNAL_DOMAINS: ${GOOGLE_INTERNAL_DOMAINS:-}
+      GOOGLE_CALENDAR_ID: ${GOOGLE_CALENDAR_ID:-primary}
+      GOOGLE_CALENDAR_BACKFILL_DAYS: ${GOOGLE_CALENDAR_BACKFILL_DAYS:-90}
       GOOGLE_TOKEN_URI: ${GOOGLE_TOKEN_URI:-https://oauth2.googleapis.com/token}
     volumes:
       - ./.secrets:/run/solnexus-secrets:ro
@@ -239,6 +244,8 @@ services:
       GOOGLE_TOKEN_FILE: /contract-fixtures/mock-google-token.json
       GOOGLE_ACCOUNT_EMAIL: sales@soltech.example.test
       GOOGLE_GMAIL_API_ROOT: http://google-workspace-mock:8090/gmail/v1/users/me
+      GOOGLE_CALENDAR_API_ROOT: http://google-workspace-mock:8090/calendar/v3
+      GOOGLE_INTERNAL_DOMAINS: soltech.example.test
       GOOGLE_TOKEN_URI: http://google-workspace-mock:8090/token
     volumes:
       - ./data-ingestion/google-workspace/contract-tests/fixtures:/contract-fixtures:ro

@@ -288,6 +288,8 @@ jobs:
             --env GOOGLE_TOKEN_FILE=/contract-fixtures/mock-google-token.json \
             --env GOOGLE_ACCOUNT_EMAIL=sales@soltech.example.test \
             --env GOOGLE_GMAIL_API_ROOT=http://127.0.0.1:18090/gmail/v1/users/me \
+            --env GOOGLE_CALENDAR_API_ROOT=http://127.0.0.1:18090/calendar/v3 \
+            --env GOOGLE_INTERNAL_DOMAINS=soltech.example.test \
             --env GOOGLE_TOKEN_URI=http://127.0.0.1:18090/token \
             solnexus-google-workspace-master:ci
           for _ in $(seq 1 30); do
