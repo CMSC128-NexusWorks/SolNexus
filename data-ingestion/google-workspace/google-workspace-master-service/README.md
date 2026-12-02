@@ -1,26 +1,28 @@
-# Google Workspace master (SNX-70)
+# Google Workspace master (SNX-70, SNX-72)
 
-The only part of SolNexus that talks to Google. It holds the OAuth token, reads Gmail (and, with SNX-72, Google
-Calendar) read-only, and writes what it reads to `bronze` plus each message's initial resolution in `app`.
-Airflow never imports this code: its `ingest_email` DAG asks the master for a **scan** over HTTP and waits for
-the outcome.
+The only part of SolNexus that talks to Google. It holds the OAuth token, reads Gmail and Google Calendar read-only,
+and writes what it reads to `bronze` plus each record's initial resolution in `app`. Airflow never imports this
+code: its `ingest_email` and `ingest_calendar` DAGs ask the master for a **scan** over HTTP and wait for the outcome.
 
 ```
-Airflow ingest_email ──POST /api/scans──▶ master ──▶ Google (or the mock)
-        │                                   │
-        └──GET /api/scans/{id} (poll)──▶    └──▶ Postgres: bronze.*, app.ingestion_checkpoints, app.ingestion_scans
+Airflow ingest_email / ingest_calendar ──POST /api/scans──▶ master ──▶ Google (or the mock)
+        │                                                     │
+        └──GET /api/scans/{id} (poll)──▶                      └──▶ Postgres: bronze.*, app.*
 ```
 
 ## Run it
 
 The master starts with the rest of the stack (`docker compose up -d`). It needs three things first:
 
-1. **A Google token file.** Authorize the mailbox once with the SNX-21 probe ([api/spikes/README.md](../../../api/spikes/README.md)).
-   It writes `.secrets/gmail-token.json`, which only the master mounts (read-only). On Linux, set `AIRFLOW_UID` in
+1. **A Google token file** with Gmail **and** Calendar read access. Authorize the account once with the SNX-21 probe
+   ([api/spikes/README.md](../../../api/spikes/README.md)); a token from before SNX-72 covers Gmail only, and the probe
+   asks for consent again. It writes `.secrets/gmail-token.json`, which only the master mounts (read-only). On Linux, set `AIRFLOW_UID` in
    `.env` to your user ID (`id -u`): the token file is owner-only, and the master runs as that user.
 2. **`.env` settings:** `GOOGLE_WORKSPACE_MASTER_API_TOKEN` (Compose gives the same value to the master and to
-   Airflow) and `GOOGLE_ACCOUNT_EMAIL` (the account that token was consented for). `.env.example` has both.
-3. **The schema:** `docker compose run --rm --no-deps api alembic upgrade head` (migration 0024 adds `app.ingestion_scans`).
+   Airflow), `GOOGLE_ACCOUNT_EMAIL` (the account that token was consented for) and, outside local runs,
+   `GOOGLE_INTERNAL_DOMAINS` (SolTech's own domains). `.env.example` has them.
+3. **The schema:** `docker compose run --rm --no-deps api alembic upgrade head` (0024 adds `app.ingestion_scans`,
+   0025–0030 the calendar tables).
 
 Check it:
 
@@ -30,12 +32,13 @@ curl http://127.0.0.1:18100/api/health/ready    # readiness: database and token 
 ```
 
 **Without a Google account:** point the master at the [mock Google server](../google-workspace-mock-server/README.md).
-Only two addresses and the token file change; the master cannot tell it is not talking to Google.
+Only Google's addresses and the token file change; the master cannot tell it is not talking to Google.
 
 ```bash
 docker compose --profile mock up -d google-workspace-mock
 # then, in .env:
 #   GOOGLE_GMAIL_API_ROOT=http://google-workspace-mock:8090/gmail/v1/users/me
+#   GOOGLE_CALENDAR_API_ROOT=http://google-workspace-mock:8090/calendar/v3
 #   GOOGLE_TOKEN_URI=http://google-workspace-mock:8090/token
 # and give the master the mock's public fake credentials (contract-tests/fixtures/mock-google-token.json)
 # as its token file, with GOOGLE_ACCOUNT_EMAIL=sales@soltech.example.test.
@@ -58,7 +61,10 @@ exits with code 1 instead of starting half-configured. Secret values are never p
 | `GOOGLE_TOKEN_FILE` | `/run/secrets/google-token.json` | The consent flow's authorized-user file. Must exist and be readable |
 | `GOOGLE_ACCOUNT_EMAIL` | required | The account the token belongs to. Every scan checks it; a different mailbox fails as `account_mismatch` |
 | `GOOGLE_GMAIL_API_ROOT` | `https://gmail.googleapis.com/gmail/v1/users/me` | Gmail's address. Strict: https on `googleapis.com` only |
-| `GOOGLE_CALENDAR_API_ROOT` | `https://www.googleapis.com/calendar/v3` | Calendar's address (used from SNX-72). Same rule |
+| `GOOGLE_CALENDAR_API_ROOT` | `https://www.googleapis.com/calendar/v3` | Calendar's address. Same rule |
+| `GOOGLE_INTERNAL_DOMAINS` | the account's domain locally; **required** outside `local`/`ci`/`dev` | SolTech's own email domains, comma-separated (subdomains included): calendar attendees there are not prospects. Never guessed in production, where a wrong value turns staff into leads or drops bookings |
+| `GOOGLE_CALENDAR_ID` | `primary` | Which calendar a calendar scan reads |
+| `GOOGLE_CALENDAR_BACKFILL_DAYS` | `90` | Days back that the first (and any recovery) full calendar sync reads (1 to 3650) |
 | `GOOGLE_TOKEN_URI` | `https://oauth2.googleapis.com/token` | Google's token endpoint. Same rule. Passed to google-auth explicitly, because it ignores the `token_uri` inside token files |
 | `GMAIL_LABEL_ID` | empty | Gmail label ID that marks lead mail. Empty means the whole mailbox |
 | `GMAIL_BACKFILL_QUERY` | `newer_than:30d` | Gmail search that bounds the first full sync and any recovery resync |
@@ -103,6 +109,30 @@ PostgreSQL error's class, SQLSTATE and constraint. Responses never include the s
 
 Every error uses one envelope: `{"success": false, "error": "CODE", "message": "...", "status": N}`, never a stack trace.
 
+## How a calendar scan works
+
+The rules are the [calendar contract's](../../../docs/contracts/google-calendar-v1.md); this is how the code applies
+them.
+
+1. **Cursor.** No sync token yet: a full sync of events from `GOOGLE_CALENDAR_BACKFILL_DAYS` ago (`timeMin`).
+   Otherwise `events.list` with the stored token returns only events changed since, cancellations included. An
+   expired token (410), at any page, restarts as a full sync (`mode: full_resync`); bronze ignores versions it holds.
+2. **Account.** On the primary calendar, Google titles the calendar with the owner's address; a different address
+   fails the scan as `account_mismatch` before anything is written. A title that is not an address is not compared.
+3. **Parsing** (`calendar_parsing`). External attendees are those outside `GOOGLE_INTERNAL_DOMAINS` (organizer and
+   rooms never count). The identity is the **Calendly invitee** (never a guest), else the single external
+   attendee. SolTech's booking-form answers go into `parsed_payload.calendly`. An event that cannot be keyed or read
+   is quarantined, and one with no ID at all is counted as `unidentifiable`.
+4. **Storing** (`calendar_store`, one transaction per page). A version is stored if it has an external attendee
+   **or** bronze already holds its event, so a cancellation (Google sends no attendees) is still recorded. A replay
+   (same etag) stores nothing. The first stored version resolves the event under the **Gmail** identity key, and
+   an unknown invitee opens a "Clinic name unknown" inquiry or joins the one open for that person. A later version
+   re-resolves only when it is live and names a different invitee, and never over a staff decision.
+5. **Cursor saved** with the last page. If Google returns no sync token for a bounded full sync,
+   `full_sync_without_token` counts it and the next scan is a full sync again.
+
+Gmail and calendar scans of one account may run at the same time: the database allows one active scan per source.
+
 ## How a Gmail scan works
 
 1. Check the token's account against `GOOGLE_ACCOUNT_EMAIL`, then read the mailbox's current `historyId`.
@@ -127,7 +157,12 @@ Every error uses one envelope: `{"success": false, "error": "CODE", "message": "
 | `services/gmail_parsing.py` | Gmail `format=raw` message → `MessageEnvelope` |
 | `services/message_store.py` | Bronze insert with replay protection, resolution, inquiry and checkpoint in one transaction per page |
 | `services/message_resolution.py` | Identity-contract rules for `linked` / `needs_review` and when to open an inquiry |
-| `services/checkpoints.py` | The cursor each source resumes from, in `app.ingestion_checkpoints` |
+| `services/checkpoints.py` | The cursor each source resumes from, in `app.ingestion_checkpoints` (per calendar for Calendar) |
+| `services/identity_lookup.py` | Staff-confirmed mappings and candidate clinics for one identity key, shared by both stores |
+| `services/calendar_client.py` | Read-only `events.list`: full, incremental, paging; `SyncTokenExpired` on 410 |
+| `services/calendar_parsing.py` | A Google event → one bronze version: external attendees, invitee identity, Calendly answers, times |
+| `services/calendar_store.py` | Calendar versions, per-event resolution, booking inquiries, quarantine and cursor in one transaction per page |
+| `services/calendar_sync.py` | Full, incremental or resync; account check; counts |
 
 ## Tests
 
@@ -141,7 +176,9 @@ docker compose --profile test run --rm google-workspace-contract-tests    # the 
   `SOLNEXUS_TEST_DATABASE_URL` points at the throwaway `solnexus_ingest_test` database
   ([data-platform/README.md](../../../data-platform/README.md#tests) shows how to create it).
 - **Contract** ([../contract-tests/](../contract-tests)): the master's code in-process, and the master's image over
-  HTTP, both against the mock Google. They need the same database URL.
+  HTTP, both against the mock Google, for Gmail and Calendar. They need the same database URL.
+- **Live** (not automated): three calendar behaviours can only be confirmed on the real account; the SNX-21 probe's
+  `--calendar-check` measures them ([api/spikes/README.md](../../../api/spikes/README.md#calendar-live-check-snx-72)).
 
 ## Troubleshooting
 
@@ -152,9 +189,13 @@ docker compose --profile test run --rm google-workspace-contract-tests    # the 
 | `/api/health/ready` is 503 with `"google_token_file": "unreadable"` | The token file is missing or unreadable (often the owner-only file and the wrong `AIRFLOW_UID`) | Re-run the consent flow, or set `AIRFLOW_UID` to the file's owner |
 | Airflow's task fails at once with `rejected Airflow's token` | Airflow's and the master's tokens differ | Both come from `GOOGLE_WORKSPACE_MASTER_API_TOKEN` in Compose; recreate both after changing it (`docker compose up -d`) |
 | Airflow says `another scan is still active on the master (scan …)` | A manual scan, or one left running by a killed task, holds the account | Nothing to do; Airflow retries after it finishes. `GET /api/scans?source=gmail` shows who requested it |
-| Scans fail with `account_mismatch` | The token file was consented for a different mailbox | Re-authorize the right account, or correct `GOOGLE_ACCOUNT_EMAIL` |
+| Scans fail with `account_mismatch` | The token file was consented for a different mailbox or calendar | Re-authorize the right account, or correct `GOOGLE_ACCOUNT_EMAIL` |
+| Calendar scans fail with `permission_denied` (403 `insufficientPermissions`) | The token predates SNX-72 and covers Gmail only, or the Calendar API is not enabled in the Google Cloud project | Enable the Calendar API, then re-run the SNX-21 probe: it asks for consent to both scopes once |
+| Every calendar scan reports `full_sync_without_token: 1` | Google returned no sync token for the bounded full sync | Correct but slow (each scan re-reads the window). Record it with the probe's `--calendar-check` and raise it on SNX-72 |
+| Bookings are stored but `parsed_payload.calendly` lacks the clinic name | Calendly's description layout differs from the one the parser assumes | Run the probe's `--calendar-check`, then update `CALENDLY_FIELDS` in `services/calendar_parsing.py` and the mock's booking descriptions |
+| A calendar's data must be read again from scratch | e.g. after a parser fix | Delete its row in `app.ingestion_checkpoints` (`source_channel = 'google_calendar'`, `source_scope` = the calendar ID); the next scan is a full sync, and bronze keeps the versions it holds |
 | Scans left `running` after the master was killed | The process died mid-scan | The next start marks them `failed` with `interrupted` (retryable). The checkpoint was not advanced, so nothing is lost |
 | Contract tests fail `test_master_is_ready_against_the_test_database` | `docker compose run` reused a `google-workspace-master-for-tests` container that was started earlier with a different (or no) `SOLNEXUS_TEST_DATABASE_URL`: Compose does not recreate a running dependency | `docker compose --profile test rm -sf google-workspace-master-for-tests`, then run the contract tests again with the URL set |
 
-Logs and errors carry status codes, Google's reasons, scan IDs and counts. They never include tokens, addresses or
-message content.
+Logs and errors carry status codes, Google's reasons, scan IDs and counts. They never include tokens, addresses,
+message content, event titles or booking-form answers.
