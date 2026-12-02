@@ -66,7 +66,8 @@ Rules that follow from this:
 | `app.message_resolution_events` | History of changed resolutions | Append-only |
 | `app.calendar_event_resolutions` | Current `linked` or `needs_review` decision per calendar **event** (not per version), with the version it was based on | Update; write a resolution event in the same transaction. A composite foreign key makes the basis a version of the same event; it changes only when the invitee changes |
 | `app.calendar_event_resolution_events` | History of changed calendar resolutions, including a new basis with the same outcome | Append-only |
-| `app.clinic_field_events` | Audit of staff row edits and name confirmations | Append-only |
+| `app.clinic_field_events` | Audit of staff row edits and name confirmations. A confirmation cites its evidence: the question and reply (`evidence_message_ids`) **or** the demo booking version (`evidence_calendar_event_ids`, SNX-74), never both | Append-only |
+| `app.identity_replay_jobs` | Bounded, resumable re-evaluation after a staff confirmation: the identity's messages (`phase = 'messages'`, cursor `after_id`), then its calendar events (`phase = 'calendar'`, cursor `after_calendar_id`, `after_event_id`, SNX-74) | Advanced one batch per transaction by `python -m app.leads.replay`; ends `complete`, or `superseded` when the mapping is revoked first |
 | `app.clinic_status_events` | Staff status transitions and import baselines | Append-only |
 | `app.import_batches`, `app.import_rows` | Workbook uploads and per-row results; `match_basis` says why an accepted row points at its clinic | Written in the upload's transaction; a row changes once more when staff decide it. See [workbook import](workbook-import.md) |
 | `app.import_row_decisions` | Staff decisions on possible-duplicate import rows: action, clinic, chosen name, actor, reason | Append-only |
