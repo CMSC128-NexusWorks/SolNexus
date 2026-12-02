@@ -20,7 +20,8 @@ max_active_runs does not cover. Manual dbt runs must use another schema (data-pl
 
 "Now" in silver's rules (upcoming meetings, how long a lead has waited: SNX-73) is the build's snapshot time, the
 same data_as_of that becomes published_at, passed to dbt as the `as_of` variable. Every row of one publication
-then agrees with the published_at staff see.
+then agrees with the published_at staff see. The follow-up thresholds may be overridden per environment
+(FOLLOW_UP_* settings, see dbt_vars); dbt validates them and fails the build on a bad value.
 
 dbt owns only the silver tables (dbt_project.yml). Nothing outside silver may depend on them, because
 the swap drops the previous schema with CASCADE.
@@ -34,7 +35,7 @@ import os
 import subprocess
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -51,6 +52,13 @@ BUILD_SCHEMA = "silver_build"
 PREVIOUS_SCHEMA = "silver_previous"
 # Published relations the API reads. A build missing one of them is never swapped in.
 REQUIRED_TABLES = ("interactions", "meetings", "leads")
+# Optional settings that override the lead follow-up thresholds (dbt var -> environment variable). Unset or empty
+# keeps dbt_project.yml's default; dbt validates every value (macros/follow_up_thresholds.sql).
+FOLLOW_UP_SETTINGS = {
+    "reply_owed_after_hours": "FOLLOW_UP_REPLY_OWED_AFTER_HOURS",
+    "prospect_quiet_after_days": "FOLLOW_UP_PROSPECT_QUIET_AFTER_DAYS",
+    "suggest_close_after_days": "FOLLOW_UP_SUGGEST_CLOSE_AFTER_DAYS",
+}
 # Long enough for in-flight API reads to finish, short enough that a stuck reader fails the task
 # (which Airflow retries) instead of hanging it.
 SWAP_LOCK_TIMEOUT = "30s"
@@ -101,12 +109,19 @@ def summarize_run_results(results: list[dict]) -> Counter[str]:
     return Counter(str(r.get("status")) for r in results)
 
 
-def dbt_vars(as_of: datetime) -> dict[str, str]:
-    """The --vars of a silver build: where to build, and the snapshot time."""
-    return {"silver_schema": BUILD_SCHEMA, "as_of": as_of.isoformat()}
+def dbt_vars(as_of: datetime, environ: Mapping[str, str]) -> dict[str, str]:
+    """The --vars of a silver build: where to build, the snapshot time, and any threshold overrides."""
+    variables = {"silver_schema": BUILD_SCHEMA, "as_of": as_of.isoformat()}
+    for var, setting in FOLLOW_UP_SETTINGS.items():
+        value = environ.get(setting, "").strip()
+        if value:
+            variables[var] = value
+    return variables
 
 
-def run_dbt_build(project_dir: str, as_of: datetime, timeout_seconds: int = 1200) -> dict[str, int]:
+def run_dbt_build(
+    project_dir: str, as_of: datetime, timeout_seconds: int = 1200, environ: Mapping[str, str] | None = None
+) -> dict[str, int]:
     """Run `dbt build` into BUILD_SCHEMA as of the snapshot time; return node counts by status, or raise DbtBuildError.
 
     target/ and logs/ go to a temporary directory: the project directory is shared with developers,
@@ -123,7 +138,7 @@ def run_dbt_build(project_dir: str, as_of: datetime, timeout_seconds: int = 1200
             "--log-path",
             os.path.join(work, "logs"),
             "--vars",
-            json.dumps(dbt_vars(as_of)),
+            json.dumps(dbt_vars(as_of, os.environ if environ is None else environ)),
             "--no-use-colors",
         ]
         log.info("running %s", " ".join(command))

@@ -294,6 +294,7 @@ def test_build_stamps_a_snapshot_taken_before_dbt_ran(db, live_silver, run_id):
     )[0][0]
     assert before <= data_as_of
 
+
 def test_dbt_evaluates_now_at_the_snapshot_the_publication_records(db, live_silver, run_id):
     # silver's time rules (upcoming meeting, how long a lead waited) must use the published_at staff see.
     given = []
@@ -309,5 +310,18 @@ def test_dbt_evaluates_now_at_the_snapshot_the_publication_records(db, live_silv
 
 
 def test_dbt_vars_carry_the_build_schema_and_snapshot_time():
-    assert dbt_vars(SNAPSHOT) == {"silver_schema": BUILD_SCHEMA, "as_of": "2026-10-30T02:00:00+00:00"}
+    assert dbt_vars(SNAPSHOT, {}) == {"silver_schema": BUILD_SCHEMA, "as_of": "2026-10-30T02:00:00+00:00"}
 
+
+def test_follow_up_threshold_settings_override_the_dbt_defaults_when_set():
+    environ = {
+        "FOLLOW_UP_REPLY_OWED_AFTER_HOURS": " 24 ",
+        "FOLLOW_UP_PROSPECT_QUIET_AFTER_DAYS": "",  # empty keeps dbt_project.yml's default
+        "FOLLOW_UP_SUGGEST_CLOSE_AFTER_DAYS": "21",
+    }
+
+    variables = dbt_vars(SNAPSHOT, environ)
+
+    assert variables["reply_owed_after_hours"] == "24"
+    assert variables["suggest_close_after_days"] == "21"
+    assert "prospect_quiet_after_days" not in variables

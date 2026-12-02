@@ -31,6 +31,11 @@ x-airflow-common: &airflow-common
     CALENDAR_SYNC_SCHEDULE: ${CALENDAR_SYNC_SCHEDULE:-15 * * * *}
     SILVER_REFRESH_SCHEDULE: ${SILVER_REFRESH_SCHEDULE:-30 * * * *}
     DBT_PROJECT_DIR: /opt/airflow/dbt
+    # Lead follow-up thresholds (SNX-73, docs/contracts/lead-follow-up-v1.md). Empty keeps the dbt defaults
+    # (dbt_project.yml); dbt validates each value and fails the silver build on a bad one.
+    FOLLOW_UP_REPLY_OWED_AFTER_HOURS: ${FOLLOW_UP_REPLY_OWED_AFTER_HOURS:-}
+    FOLLOW_UP_PROSPECT_QUIET_AFTER_DAYS: ${FOLLOW_UP_PROSPECT_QUIET_AFTER_DAYS:-}
+    FOLLOW_UP_SUGGEST_CLOSE_AFTER_DAYS: ${FOLLOW_UP_SUGGEST_CLOSE_AFTER_DAYS:-}
   volumes:
     - ./data-platform/dags:/opt/airflow/dags
     - ./data-platform/include:/opt/airflow/include:ro
