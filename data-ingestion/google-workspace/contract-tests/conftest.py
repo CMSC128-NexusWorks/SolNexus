@@ -24,6 +24,7 @@ import uuid
 import psycopg2
 import pytest
 import requests
+from services.gmail_sync import SyncSettings
 
 # The fixed, public, fake credentials of the mock's OAuth server (mock_oauth.py). They unlock only the mock.
 MOCK_CLIENT_ID = "solnexus-mock-client.apps.example.test"
@@ -31,6 +32,16 @@ MOCK_CLIENT_SECRET = "mock-client-secret-not-a-real-secret"
 MOCK_REFRESH_TOKEN = "mock-refresh-token-not-a-real-secret"
 # The mailbox the mock's synthetic_soltech dataset serves.
 MOCK_MAILBOX = "sales@soltech.example.test"
+# The Gmail sync settings every in-process contract test uses: the master's backfill query and selection settings
+# exactly as the master container under test is configured (compose.yaml and ci.yml, google-workspace-master-for-
+# tests). One set for every test, because bronze is shared and append-only: a sync with other selection settings
+# would store a message the others expect skipped, and it could never be decided again.
+GMAIL_SETTINGS = SyncSettings(
+    backfill_query="newer_than:30d",
+    internal_domains=frozenset({"soltech.example.test"}),
+    excluded_senders=frozenset({"cloudhost-vendor.example.test"}),
+    include_label_id="Label_SolNexus",
+)
 INGEST_TEST_DB_SUFFIX = "_ingest_test"
 
 

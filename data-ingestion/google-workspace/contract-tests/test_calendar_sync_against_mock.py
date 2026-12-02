@@ -17,12 +17,12 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from conftest import MOCK_MAILBOX
+from conftest import GMAIL_SETTINGS, MOCK_MAILBOX
 from services.calendar_client import CalendarClient
 from services.calendar_sync import CalendarSyncSettings, sync_calendar
 from services.checkpoints import load_checkpoint
 from services.gmail_client import GmailClient
-from services.gmail_sync import SyncSettings, sync_mailbox
+from services.gmail_sync import sync_mailbox
 from services.google_api import GoogleAuthError, GoogleQuotaExhausted, RetryPolicy
 
 SETTINGS = CalendarSyncSettings(internal_domains=frozenset({"soltech.example.test"}), backfill_days=90)
@@ -204,7 +204,7 @@ def test_an_email_and_a_booking_from_the_same_unknown_person_share_one_inquiry(
     gmail = GmailClient.from_token_file(
         token_file, token_uri=mock_token_uri, api_root=f"{mock_url}/gmail/v1/users/me", sleep=lambda _s: None
     )
-    sync_mailbox(gmail, db, SyncSettings(backfill_query="newer_than:30d"), job_run_id=job_run_id)
+    sync_mailbox(gmail, db, GMAIL_SETTINGS, job_run_id=job_run_id)
 
     sync(calendar, db, job_run_id)
 
