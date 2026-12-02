@@ -10,7 +10,7 @@ Three DAGs run the Phase 1 pipeline (SNX-33, SNX-72):
 |---|---|---|
 | `ingest_email` | Hourly at :00 (`GMAIL_SYNC_SCHEDULE`) | Asks the Google Workspace master for a Gmail scan over HTTP and waits for it (SNX-70). The scan copies the mailbox into `bronze.raw_messages` (SNX-32), opens an unknown-name inquiry for each inbound first contact, and never links a message to a clinic without a staff-confirmed source identity |
 | `ingest_calendar` | Hourly at :15 (`CALENDAR_SYNC_SCHEDULE`) | Asks the master for a Google Calendar scan and waits for it (SNX-72). The scan stores every version of each booking with an external attendee in `bronze.raw_calendar_events`, resolves each event through the Gmail identity of its Calendly invitee, and opens (or joins) a "Clinic name unknown" inquiry for an unknown one. Its own DAG, so a Gmail outage does not stop bookings |
-| `transform_bronze_to_silver` | After every successful `ingest_email` **or** `ingest_calendar` run, plus hourly at :30 (`SILVER_REFRESH_SCHEDULE`) | `build_silver` runs `dbt build` into `silver_build`. `publish_silver` swaps it in as `silver` and records the publication |
+| `transform_bronze_to_silver` | After every successful `ingest_email` **or** `ingest_calendar` run, plus hourly at :30 (`SILVER_REFRESH_SCHEDULE`) | `build_silver` runs `dbt build` into `silver_build` as of the run's snapshot time. `publish_silver` swaps it in as `silver` (`interactions`, `meetings`, `leads`) and records the publication |
 
 Each DAG allows one active run at a time. The hourly silver run keeps spreadsheet imports and staff edits flowing into silver while both ingestions are down. The schedules are proposed defaults and still need team approval. The DAGs only orchestrate. The Gmail and Calendar connector is a separate service, the [Google Workspace master](../data-ingestion/google-workspace/google-workspace-master-service/README.md): it holds the Google token and writes bronze, and Airflow calls its scan API without importing its code or seeing Google credentials.
 
@@ -20,7 +20,7 @@ Each DAG allows one active run at a time. The hourly silver run keeps spreadshee
 | `core/orchestration.py` | Names the DAGs share: warehouse connection, the `GMAIL_BRONZE` and `CALENDAR_BRONZE` datasets, the schedule timezone |
 | `ingest_tasks.py` | The task body both ingest DAGs run: mark the run, scan on the master, record counts, fail at once when a person must act |
 | `master_scans.py` | Client for the master's scan API: start or adopt a scan, poll it, and turn the outcome into "retry later" or "needs an operator" |
-| `silver.py` | `dbt build` into `silver_build`, then the atomic schema swap and publication record |
+| `silver.py` | `dbt build` into `silver_build` (passing the snapshot time and any follow-up threshold overrides), then the atomic schema swap and publication record |
 
 ## How a run works
 
@@ -82,6 +82,26 @@ The master's other settings: [its configuration table](../data-ingestion/google-
 
 **Only client communication is ingested** (SNX-77). [Gmail selection](../docs/contracts/gmail-selection-v1.md) skips newsletters, notifications, staff-to-staff and vendor mail before anything is downloaded or stored; each skip leaves a content-free row in `app.message_selection_skips`. A message from an unknown external person is still included (and opens a "Clinic name unknown" inquiry) unless a rule identifies it as noise.
 
+## What silver holds
+
+| Table | One row per | Built from |
+|---|---|---|
+| `silver.interactions` | Bronze message, linked to a clinic (both link checks) or to the open inquiry with its exact identity key | `bronze.raw_messages`, resolutions, mappings, inquiries |
+| `silver.meetings` | Calendar event at its latest version: status, latest time, `booked_at`, `reschedule_count`, linked like messages (SNX-73, [calendar contract](../docs/contracts/google-calendar-v1.md#silver)) | `bronze.raw_calendar_events`, event resolutions, mappings, inquiries |
+| `silver.leads` | Confirmed clinic or open inquiry, with follow-up signals: who is waiting, next and last meeting, intent, a suggested action, and for booking inquiries the form's proposed clinic details (SNX-73, [lead follow-up contract](../docs/contracts/lead-follow-up-v1.md)) | `app`, plus the two tables above |
+
+**"Now" is the snapshot time.** Every time rule (an upcoming meeting, how long a lead has waited) is evaluated at the build's snapshot time, the same moment recorded as `published_at`, passed to dbt as the `as_of` variable. A local `dbt build` without it uses the current time.
+
+**Follow-up thresholds** are dbt variables with proposed defaults awaiting SolTech's answers. Override them per environment without a code change:
+
+| Setting (`.env`) | dbt default | Meaning |
+|---|---|---|
+| `FOLLOW_UP_REPLY_OWED_AFTER_HOURS` | `0` | Hours after the prospect's last message before `reply_owed` |
+| `FOLLOW_UP_PROSPECT_QUIET_AFTER_DAYS` | `3` | Days after SolTech's last message before `prospect_quiet` |
+| `FOLLOW_UP_SUGGEST_CLOSE_AFTER_DAYS` | `14` | Days after SolTech's last message before `suggest_close` |
+
+Empty keeps the default. A value that is not a whole number, or a "quiet" not shorter than "suggest close", fails `build_silver` at compile time; the previous silver stays live.
+
 ## Run status and freshness
 
 Every run writes one row to `app.pipeline_runs`. The dashboard-facing summary is the `app.pipeline_status` view:
@@ -91,7 +111,7 @@ SELECT pipeline, last_run_status, last_run_error_summary, last_succeeded_at, las
 FROM app.pipeline_status;
 ```
 
-`last_succeeded_data_as_of` for `silver_publish` is the `published_at` the API shows: the moment the build started reading `bronze` and `app`. `last_succeeded_at` is when it was swapped in. Both change only when a complete, fully tested build has been swapped in, so a failed run never makes data look fresh. `counts` holds the Gmail summary above, or dbt node counts and published row counts for silver. `error_summary` holds an exception class and its first line only. Full tracebacks stay in the Airflow task log.
+`last_succeeded_data_as_of` for `silver_publish` is the `published_at` the API shows: the moment the build started reading `bronze` and `app`. `last_succeeded_at` is when it was swapped in. Both change only when a complete, fully tested build has been swapped in, so a failed run never makes data look fresh. `counts` holds the Gmail summary above, or dbt node counts and published row counts (`interactions_rows`, `meetings_rows`, `leads_rows`) for silver. `error_summary` holds an exception class and its first line only. Full tracebacks stay in the Airflow task log.
 
 If a worker is killed mid-task, so that no callback runs, the row can stay `running` or `retrying`. The next run writes its own row, and the view always reports the latest run.
 
@@ -113,6 +133,7 @@ If a worker is killed mid-task, so that no callback runs, the row can stay `runn
 | `quarantined` > 0 in the summary | A message couldn't be parsed, or Postgres rejected it. The run skipped it so the checkpoint could move on | Check `reason` in `bronze.quarantined_messages`. After fixing the parser, delete the account's row in `app.ingestion_checkpoints` to force a full resync. The message is then stored normally, and the quarantine row stays as history. Many quarantined messages at once usually means a parser bug, not bad mail |
 | `discrepancy` > 0 in the summary | A message came back with different bytes | Compare the row in `bronze.raw_message_discrepancies` with its `raw_messages` row. The first copy stays the evidence |
 | `build_silver` fails at once with `dbt build failed on N node(s): test.…` | A dbt data test failed, so the new silver would break a contract | Not retried, because rebuilding the same data cannot help. The previous silver and `published_at` stay live. To inspect it, build into a schema of your own: `docker compose run --rm airflow-scheduler bash -c "cd /opt/airflow/dbt && dbt build --vars '{silver_schema: silver_inspect}'"`. **Never** pass `silver_build`: it belongs to the DAG, and publish refuses a build it did not stamp. Fix the data or model, then clear the task in the UI, and drop `silver_inspect` when you are done. The failed build's `silver_build` is dropped at once, so it can never be published |
+| `build_silver` fails with `Compilation Error in model leads` naming a `FOLLOW_UP_*` threshold | A follow-up threshold setting is not a whole number, or quiet is not shorter than suggest-close | Fix the setting in `.env`, recreate the Airflow containers (`docker compose up -d`), then clear the task |
 | `build_silver` fails with `dbt build exited with code …` or a model `error` | Database unreachable, or a SQL or compile error | Retried twice (2 then 4 minutes). If retries run out, check the task log for the dbt output |
 | `publish_silver` fails with `LockNotAvailable` | A long API read held silver for more than 30 s during the swap, or a build held the build lock that long | Retried automatically. Nothing changed, because the swap rolled back |
 | `build_silver` fails with `BuildInProgressError` | Another build or publish holds the build lock, e.g. an `airflow dags test` beside the scheduler | Retried automatically once the other one finishes |
@@ -134,6 +155,14 @@ docker compose run --rm --no-deps -e DATABASE_URL="postgresql://$POSTGRES_USER:$
   api alembic upgrade head
 SOLNEXUS_TEST_DATABASE_URL="postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/solnexus_ingest_test" \
   docker compose --profile test run --rm airflow-tests
+```
+
+**dbt's own tests** (schema tests, singular tests in `dbt/tests/`, and unit tests in `dbt/models/silver/_unit_tests.yml`, which feed each model synthetic inputs) are not in CI yet. Run them against the same throwaway database, building into a schema of your own and dropping it afterwards:
+
+```bash
+docker compose run --rm --no-deps -e POSTGRES_DB=solnexus_ingest_test --entrypoint bash airflow-scheduler \
+  -c "cd /opt/airflow/dbt && dbt build --vars '{silver_schema: silver_inspect}' --target-path /tmp/t --log-path /tmp/l"
+docker compose exec -T postgres psql -U "$POSTGRES_USER" -d solnexus_ingest_test -c "DROP SCHEMA silver_inspect CASCADE"
 ```
 
 If `SOLNEXUS_TEST_DATABASE_URL` is not set, only the database tests are skipped. Arguments after the service name go to pytest, for example `docker compose --profile test run --rm airflow-tests -k silver`. All test data is synthetic. `test_master_scans.py` drives the scan-API client against a fake master (no network). The Gmail connector's tests moved with it to the Google Workspace master: run them with `docker compose --profile test run --rm google-workspace-master-tests`, against the same database. The contract tests drive the real master over HTTP.
