@@ -86,6 +86,10 @@ class MasterSettings:
     google_calendar_id: str = "primary"
     # Days back that the first (and any recovery) full calendar sync reads (GOOGLE_CALENDAR_BACKFILL_DAYS).
     calendar_backfill_days: int = 90
+    # Gmail selection (SNX-77): senders whose mail is never client communication (GMAIL_EXCLUDED_SENDERS), full
+    # addresses or domains, lowercase; and a label ID staff apply to include anything (GMAIL_INCLUDE_LABEL_ID).
+    gmail_excluded_senders: frozenset[str] = frozenset()
+    gmail_include_label_id: str | None = None
 
     @property
     def is_production_like(self) -> bool:
@@ -180,6 +184,8 @@ def collect_settings_or_problems(environ: Mapping[str, str]) -> tuple[MasterSett
     # Empty strings (e.g. from Compose defaults) mean "not set", as the Airflow DAG treated them before.
     gmail_label_id = environ.get("GMAIL_LABEL_ID", "").strip() or None
     gmail_backfill_query = environ.get("GMAIL_BACKFILL_QUERY", "newer_than:30d").strip() or None
+    gmail_excluded_senders = read_excluded_senders(environ, problems)
+    gmail_include_label_id = environ.get("GMAIL_INCLUDE_LABEL_ID", "").strip() or None
 
     if problems:
         return None, problems
@@ -201,6 +207,8 @@ def collect_settings_or_problems(environ: Mapping[str, str]) -> tuple[MasterSett
             google_internal_domains=google_internal_domains,
             google_calendar_id=google_calendar_id,
             calendar_backfill_days=calendar_backfill_days,
+            gmail_excluded_senders=gmail_excluded_senders,
+            gmail_include_label_id=gmail_include_label_id,
         ),
         [],
     )
@@ -228,6 +236,38 @@ def read_internal_domains(
         problems.append(StartupProblem("GOOGLE_INTERNAL_DOMAINS", f"{len(bad)} entr(y/ies) are not domain names", fix))
         return frozenset()
     return frozenset(domains)
+
+
+def read_excluded_senders(environ: Mapping[str, str], problems: list[StartupProblem]) -> frozenset[str]:
+    """GMAIL_EXCLUDED_SENDERS: comma-separated full addresses or domains whose mail is never client communication.
+
+    Malformed entries are reported rather than silently ignored: an entry that matches nothing would let the very
+    mail it was meant to exclude open "Clinic name unknown" inquiries.
+    """
+    raw = environ.get("GMAIL_EXCLUDED_SENDERS", "").strip()
+    if not raw:
+        return frozenset()
+    entries = [part.strip().lower() for part in raw.split(",")]
+    bad = [
+        entry
+        for entry in entries
+        if not entry
+        or " " in entry
+        or entry.count("@") > 1
+        or "." not in entry.rpartition("@")[2]
+        or entry.startswith("@")
+        or entry.endswith("@")
+    ]
+    if bad:
+        problems.append(
+            StartupProblem(
+                "GMAIL_EXCLUDED_SENDERS",
+                f"{len(bad)} entr(y/ies) are neither an address nor a domain",
+                "list full addresses (billing@vendor.example.test) or domains (vendor.example.test), comma-separated.",
+            )
+        )
+        return frozenset()
+    return frozenset(entries)
 
 
 def problems_with_api_token(token: str, production_like: bool) -> list[StartupProblem]:

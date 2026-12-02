@@ -233,3 +233,39 @@ def test_a_shared_calendar_can_be_chosen(token_file):
     )
 
     assert settings.google_calendar_id == "bookings@group.calendar.google.com"
+
+
+# --- Gmail selection settings (SNX-77) ---
+
+
+def test_selection_settings_default_to_none(token_file):
+    settings, _ = collect_settings_or_problems(environment(token_file))
+
+    assert settings.gmail_excluded_senders == frozenset() and settings.gmail_include_label_id is None
+
+
+def test_excluded_senders_are_addresses_or_domains_lowercased(token_file):
+    settings, _ = collect_settings_or_problems(
+        environment(
+            token_file, GMAIL_EXCLUDED_SENDERS="Billing@CloudHost-Vendor.example.test, medtech-expo.example.test"
+        )
+    )
+
+    assert settings.gmail_excluded_senders == frozenset(
+        {"billing@cloudhost-vendor.example.test", "medtech-expo.example.test"}
+    )
+
+
+@pytest.mark.parametrize(
+    "value", ["vendor", "@vendor.example.test", "a b.example.test", "x@@y.example.test", "a,,b.test"]
+)
+def test_excluded_senders_that_match_nothing_are_refused(token_file, value):
+    _, problems = collect_settings_or_problems(environment(token_file, GMAIL_EXCLUDED_SENDERS=value))
+
+    assert variables(problems) == {"GMAIL_EXCLUDED_SENDERS"}
+
+
+def test_the_include_label_is_a_label_id(token_file):
+    settings, _ = collect_settings_or_problems(environment(token_file, GMAIL_INCLUDE_LABEL_ID=" Label_12 "))
+
+    assert settings.gmail_include_label_id == "Label_12"
