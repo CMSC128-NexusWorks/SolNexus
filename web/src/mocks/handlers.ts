@@ -1,13 +1,16 @@
 import { delay, http, HttpResponse } from "msw";
 
+import type { Confirmation } from "@/lib/api/leads";
 import type {
   ApiErrorBody,
+  ClinicMatchesPage,
   FieldReviewResolution,
   HistoryPage,
   ImportDecisionRequest,
   ImportResult,
   LeadRow,
   LeadsPage,
+  MeetingsPage,
   StaffUser,
   StatusCode,
   PipelineStatus,
@@ -15,7 +18,15 @@ import type {
 
 import { getMockScenario } from "./scenarios";
 import { MOCK_CREDENTIALS } from "./credentials";
-import { businessDate, MOCK_HISTORY, MOCK_IMPORT_RESULT, MOCK_LEADS, MOCK_USER } from "./data";
+import {
+  businessDate,
+  MOCK_CLINIC_MATCHES,
+  MOCK_HISTORY,
+  MOCK_IMPORT_RESULT,
+  MOCK_LEADS,
+  MOCK_MEETINGS,
+  MOCK_USER,
+} from "./data";
 
 // Mock implementation of the proposed /api/v1 contract. "*" matches any API origin.
 const api = (path: string) => `*/api/v1${path}`;
@@ -43,8 +54,12 @@ const unauthorized = () => error(401, "unauthorized", "Sign in required");
 
 // Per-tab mutable synthetic records let the mock demonstrate row edits without claiming a real import.
 const originalLeads = structuredClone(MOCK_LEADS);
+// A booking confirmation moves the inquiry's meetings to its new clinic, so meetings are per-tab state too.
+const originalMeetings = structuredClone(MOCK_MEETINGS);
 export function resetMockLeads() {
   MOCK_LEADS.splice(0, MOCK_LEADS.length, ...structuredClone(originalLeads));
+  for (const key of Object.keys(MOCK_MEETINGS)) delete MOCK_MEETINGS[key];
+  Object.assign(MOCK_MEETINGS, structuredClone(originalMeetings));
 }
 
 /** Predictable synthetic failures exercise the same HTTP boundary as the real API. */
@@ -335,15 +350,114 @@ export const handlers = [
     }),
   ),
 
-  // Seed inquiries have no recorded outbound question/reply pair; do not fake confirmation success.
-  http.post(api("/inquiries/:id/confirm-clinic"), () =>
-    mockSessionUser()
-      ? error(
+  // Confirmation, with the API's evidence rules (SNX-74). Seed inquiries have no recorded question/reply pair, so
+  // email evidence is never faked into a success. A booking is checked against the mock's own meetings: its
+  // booking_event_id must be one of this inquiry's bookings whose form named a clinic.
+  http.post<{ id: string }, Partial<Confirmation>>(
+    api("/inquiries/:id/confirm-clinic"),
+    async ({ params, request }) => {
+      if (!mockSessionUser()) return unauthorized();
+      const body = await request.json();
+      const inquiry = MOCK_LEADS.find(
+        (r) => r.lead_id === params.id && r.record_type === "inquiry",
+      );
+      if (!inquiry) return error(404, "not_found", "Lead not found");
+      const byMessages = Boolean(body.question_message_id && body.reply_message_id);
+      if (byMessages === Boolean(body.booking_event_id))
+        return error(
+          422,
+          "invalid_evidence",
+          "Give either a question and reply, or a booking, as evidence",
+        );
+      if (byMessages)
+        return error(
           422,
           "invalid_evidence",
           "Load persisted question/reply evidence through the real API to confirm this inquiry.",
-        )
-      : unauthorized(),
+        );
+      if (body.version !== inquiry.version)
+        return error(409, "version_conflict", "This row changed. Refresh it before retrying.");
+      const booking = (MOCK_MEETINGS[inquiry.lead_id] ?? []).find(
+        (m) => m.booking_event_id === body.booking_event_id && m.proposed_clinic_name,
+      );
+      if (!booking)
+        return error(
+          422,
+          "invalid_evidence",
+          "Select a booking by this inquiry's invitee whose form names a clinic",
+        );
+      const name = body.clinic_name?.trim();
+      if (!name || !body.reason?.trim())
+        return error(
+          422,
+          "invalid_evidence",
+          "A complete source identity, name and reason are required",
+        );
+      const existing = body.clinic_id
+        ? MOCK_LEADS.find((r) => r.lead_id === body.clinic_id && r.record_type === "clinic")
+        : undefined;
+      if (body.clinic_id && !existing) return error(404, "not_found", "Clinic not found");
+      const clinicId = existing?.lead_id ?? crypto.randomUUID();
+      const clinic: LeadRow = existing ?? {
+        lead_id: clinicId,
+        record_type: "clinic",
+        clinic_id: clinicId,
+        clinic_name: name,
+        clinic_name_state: "confirmed",
+        contact_person: inquiry.contact_person ?? null,
+        contact_number: inquiry.contact_number ?? null,
+        email: inquiry.email ?? null,
+        status_code: inquiry.status_code,
+        next_action_date: inquiry.next_action_date,
+        last_contact_at: inquiry.last_contact_at ?? null,
+        channels: inquiry.channels,
+        version: 1,
+        pending_projection: true,
+        next_meeting_at: inquiry.next_meeting_at ?? null,
+      };
+      // The inquiry closes and leaves the lists; its meetings now belong to the clinic.
+      MOCK_LEADS.splice(MOCK_LEADS.indexOf(inquiry), 1, ...(existing ? [] : [clinic]));
+      MOCK_MEETINGS[clinicId] = [
+        ...(MOCK_MEETINGS[clinicId] ?? []),
+        ...(MOCK_MEETINGS[inquiry.lead_id] ?? []).map((m) => ({
+          ...m,
+          proposed_clinic_name: null,
+        })),
+      ];
+      delete MOCK_MEETINGS[inquiry.lead_id];
+      return HttpResponse.json({ ...clinic, reevaluation_job_id: crypto.randomUUID() });
+    },
+  ),
+
+  http.get<{ leadId: string }, never, MeetingsPage | ApiErrorBody>(
+    api("/leads/:leadId/meetings"),
+    async ({ params }) => {
+      await delay(300);
+      if (!mockSessionUser()) return unauthorized();
+      const failure = await readFailure();
+      if (failure) return failure;
+      const lead = MOCK_LEADS.find((r) => r.lead_id === params.leadId);
+      if (!lead) return error(404, "not_found", "Lead not found");
+      return HttpResponse.json({
+        ...page([]),
+        lead_id: lead.lead_id,
+        clinic_id: lead.clinic_id,
+        items: MOCK_MEETINGS[lead.lead_id] ?? [],
+      });
+    },
+  ),
+
+  http.get<{ id: string }, never, ClinicMatchesPage | ApiErrorBody>(
+    api("/inquiries/:id/clinic-matches"),
+    async ({ params }) => {
+      await delay(300);
+      if (!mockSessionUser()) return unauthorized();
+      const failure = await readFailure();
+      if (failure) return failure;
+      if (!MOCK_LEADS.some((r) => r.lead_id === params.id && r.record_type === "inquiry"))
+        return error(404, "not_found", "Lead not found");
+      return HttpResponse.json({ items: MOCK_CLINIC_MATCHES[params.id] ?? [] });
+    },
   ),
   http.post(api("/auth/login"), async ({ request }) => {
     const body = (await request.json()) as { email?: string; password?: string };

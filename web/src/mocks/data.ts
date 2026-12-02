@@ -1,4 +1,11 @@
-import type { ImportResult, Interaction, LeadRow, StaffUser } from "@/lib/api/types";
+import type {
+  ClinicMatch,
+  ImportResult,
+  Interaction,
+  LeadRow,
+  Meeting,
+  StaffUser,
+} from "@/lib/api/types";
 
 // Synthetic data only: invented clinics, example.test emails, placeholder numbers.
 // Never paste real client rows here (see docs/implementation_roadmap.md).
@@ -22,7 +29,18 @@ function daysAgo(days: number, hour = 9) {
   return date.toISOString();
 }
 
+/** A UTC instant `days` from now at `hour`:00 UTC (negative days are in the past). */
+function daysAhead(days: number, hour = 2) {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + days);
+  date.setUTCHours(hour, 0, 0, 0);
+  return date.toISOString();
+}
+
 const clinicId = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+export const BOOKING_INQUIRY_ID = "70000000-0000-4000-8000-000000000002";
+export const BOOKING_EVENT_ID = "51000000-0000-4000-8000-000000000001";
 
 export const MOCK_LEADS: LeadRow[] = [
   {
@@ -72,6 +90,11 @@ export const MOCK_LEADS: LeadRow[] = [
     last_contact_at: daysAgo(9),
     channels: ["gmail"],
     version: 1,
+    // SNX-74: a demo is booked through Calendly, and their last email still awaits a reply.
+    next_meeting_at: daysAhead(3),
+    intent: "demo_booked",
+    waiting_on: "soltech",
+    suggested_action: "demo_upcoming",
   },
   {
     lead_id: clinicId(4),
@@ -134,8 +157,97 @@ export const MOCK_LEADS: LeadRow[] = [
     last_contact_at: daysAgo(1, 2),
     channels: ["gmail"],
     version: 1,
+    intent: "email_inquiry",
+    waiting_on: "soltech",
+    suggested_action: "reply_owed",
+  },
+  // SNX-74: someone booked a demo without ever emailing. The booking form proposed a clinic name, which staff
+  // confirm with the booking as evidence; until then the clinic name stays unknown.
+  {
+    lead_id: BOOKING_INQUIRY_ID,
+    record_type: "inquiry",
+    clinic_id: null,
+    clinic_name: null,
+    clinic_name_state: "unknown",
+    contact_person: null,
+    contact_number: null,
+    email: "dana@brightside.example.test",
+    status_code: null,
+    next_action: "confirm_proposed_name",
+    next_action_date: null,
+    last_contact_at: null,
+    channels: ["gmail"],
+    version: 1,
+    next_meeting_at: daysAhead(2),
+    intent: "demo_booked",
+    waiting_on: null,
+    suggested_action: "demo_upcoming",
+    proposed_clinic_name: "Brightside Family Clinic",
+    proposed_contact_person: "Dana Example",
+    // Shares its last 10 digits with Seaside Dental & Medical, so clinic matches have something to show.
+    proposed_contact_number: "0921 000 0606",
+    proposal_source: "booking_form",
   },
 ];
+
+/** Meetings per lead, in the API's order: upcoming first, then the rest latest first. */
+export const MOCK_MEETINGS: Record<string, Meeting[]> = {
+  [clinicId(3)]: [
+    {
+      meeting_id: "60000000-0000-4000-8000-000000000003",
+      status: "scheduled",
+      starts_at: daysAhead(3),
+      ends_at: daysAhead(3, 3),
+      event_timezone: "Asia/Manila",
+      booked_at: daysAgo(4),
+      last_changed_at: daysAgo(2),
+      reschedule_count: 1,
+      is_calendly: true,
+      booking_event_id: null,
+      proposed_clinic_name: null,
+    },
+    {
+      meeting_id: "60000000-0000-4000-8000-000000000004",
+      status: "cancelled",
+      starts_at: daysAgo(6, 2),
+      ends_at: daysAgo(6, 3),
+      event_timezone: "Asia/Manila",
+      booked_at: daysAgo(12),
+      last_changed_at: daysAgo(7),
+      reschedule_count: 0,
+      is_calendly: true,
+      booking_event_id: null,
+      proposed_clinic_name: null,
+    },
+  ],
+  [BOOKING_INQUIRY_ID]: [
+    {
+      meeting_id: "60000000-0000-4000-8000-000000000001",
+      status: "scheduled",
+      starts_at: daysAhead(2),
+      ends_at: daysAhead(2, 3),
+      event_timezone: "Asia/Manila",
+      booked_at: daysAgo(1),
+      last_changed_at: daysAgo(1),
+      reschedule_count: 0,
+      is_calendly: true,
+      booking_event_id: BOOKING_EVENT_ID,
+      proposed_clinic_name: "Brightside Family Clinic",
+    },
+  ],
+};
+
+/** Clinic matches per inquiry, as the API computes them (candidates-v1 bases). */
+export const MOCK_CLINIC_MATCHES: Record<string, ClinicMatch[]> = {
+  [BOOKING_INQUIRY_ID]: [
+    {
+      clinic_id: clinicId(6),
+      clinic_name: "Seaside Dental & Medical",
+      version: 1,
+      basis: ["shared_phone"],
+    },
+  ],
+};
 
 export const MOCK_HISTORY: Record<string, Interaction[]> = {
   [clinicId(3)]: [
