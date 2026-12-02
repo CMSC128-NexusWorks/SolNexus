@@ -43,7 +43,7 @@ def execute(db, statement, params=None):
     return rows
 
 
-def make_schema(db, schema, marker, tables=("interactions", "leads")):
+def make_schema(db, schema, marker, tables=("interactions", "meetings", "leads")):
     """A stand-in for a dbt build: each table holds one row naming which build produced it."""
     execute(db, f"DROP SCHEMA IF EXISTS {schema} CASCADE")
     execute(db, f"CREATE SCHEMA {schema}")
@@ -84,7 +84,7 @@ def test_complete_build_replaces_live_silver_and_marks_success(db, live_silver, 
     counts = publish(db, run_id, {"success": 2, "pass": 5}, attempt=1)
 
     assert live_marker(db) == "new"
-    assert counts == {"dbt_success": 2, "dbt_pass": 5, "interactions_rows": 1, "leads_rows": 1}
+    assert counts == {"dbt_success": 2, "dbt_pass": 5, "interactions_rows": 1, "meetings_rows": 1, "leads_rows": 1}
     assert run_status(db, run_id) == ("succeeded", counts)
     assert execute(db, "SELECT count(*) FROM pg_namespace WHERE nspname IN ('silver_build', 'silver_previous')")[0][0] == 0
 
@@ -93,6 +93,15 @@ def test_incomplete_build_cannot_be_stamped(db, live_silver, run_id):
     make_schema(db, BUILD_SCHEMA, "new", tables=("interactions",))
 
     with pytest.raises(StaleBuildError, match="missing"):
+        stamp_build(db, run_id, SNAPSHOT)
+    db.rollback()
+
+
+def test_a_build_without_meetings_cannot_be_stamped(db, live_silver, run_id):
+    # silver.meetings is published from SNX-73 on: the API will read it, so a build without it is incomplete.
+    make_schema(db, BUILD_SCHEMA, "new", tables=("interactions", "leads"))
+
+    with pytest.raises(StaleBuildError, match="meetings"):
         stamp_build(db, run_id, SNAPSHOT)
     db.rollback()
 

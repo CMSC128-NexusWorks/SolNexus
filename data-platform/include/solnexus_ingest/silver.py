@@ -50,7 +50,7 @@ LIVE_SCHEMA = "silver"
 BUILD_SCHEMA = "silver_build"
 PREVIOUS_SCHEMA = "silver_previous"
 # Published relations the API reads. A build missing one of them is never swapped in.
-REQUIRED_TABLES = ("interactions", "leads")
+REQUIRED_TABLES = ("interactions", "meetings", "leads")
 # Long enough for in-flight API reads to finish, short enough that a stuck reader fails the task
 # (which Airflow retries) instead of hanging it.
 SWAP_LOCK_TIMEOUT = "30s"
