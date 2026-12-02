@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from services.gmail_parsing import parse_gmail_message, should_ingest
+from services.gmail_parsing import parse_gmail_message
 from tests.gmail_messages import LEAD, MAILBOX, api_message, inbound, outbound, rfc822
 
 
@@ -88,11 +88,3 @@ def test_parsed_payload_holds_subject_text_and_parser_version():
     assert envelope.parsed_payload["subject"] == "Question about SolTech EMR"
     assert envelope.parsed_payload["text_plain"].strip() == "Hello, we would like a demo."
     assert envelope.parsed_payload["label_ids"] == ["INBOX"]
-
-
-@pytest.mark.parametrize(
-    ("labels", "expected"),
-    [(["INBOX"], True), (["SENT"], True), (["DRAFT"], False), (["SPAM"], False), (["TRASH"], False), (None, True)],
-)
-def test_should_ingest_skips_drafts_spam_and_trash(labels, expected):
-    assert should_ingest(labels) is expected

@@ -21,15 +21,6 @@ SOURCE_CHANNEL = "gmail"
 # Bump when parsed_payload's shape or extraction rules change, so stored rows can be told apart.
 PARSER_VERSION = "gmail-raw-v1"
 
-# Labels whose messages are not part of a conversation with a lead. Drafts were never sent; spam and
-# trash are not conversations staff work from; chats are not email.
-SKIPPED_LABELS = frozenset({"DRAFT", "SPAM", "TRASH", "CHAT"})
-
-
-def should_ingest(label_ids: list[str] | None) -> bool:
-    """Whether a message with these Gmail labels belongs in bronze."""
-    return not SKIPPED_LABELS.intersection(label_ids or ())
-
 
 def canonical_address(addr_spec: str) -> str:
     """Canonical form used for external_participant_id.
