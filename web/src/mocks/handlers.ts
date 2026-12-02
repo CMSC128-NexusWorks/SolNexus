@@ -253,7 +253,8 @@ export const handlers = [
       "prospect_quiet",
     ];
     const name = (row: LeadRow) => (row.clinic_name ?? "Clinic name unknown").toLowerCase();
-    const items = MOCK_LEADS.filter((row) => row.suggested_action)
+    // A closed lead leaves the list at once, as in the API (its suggestion is a snapshot, its status is live).
+    const items = MOCK_LEADS.filter((row) => row.suggested_action && row.status_code !== "closed")
       .map((row) => ({ row, rank: order.indexOf(row.suggested_action as string) }))
       .sort((a, b) => a.rank - b.rank || name(a.row).localeCompare(name(b.row)))
       .map(({ row }) => row);

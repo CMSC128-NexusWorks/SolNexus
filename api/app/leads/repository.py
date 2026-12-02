@@ -215,7 +215,9 @@ def list_leads(
     elif mode == "needs-name":
         where.append("record_type='inquiry' AND next_action_date IS NULL")
     elif mode == "suggested":
-        where.append("suggested_action IS NOT NULL")
+        # suggested_action is a snapshot, status_code is live: a lead staff closed since the last publication
+        # leaves the list at once (the contract gives a closed lead no suggestion), as it leaves Due today.
+        where.append("suggested_action IS NOT NULL AND status_code IS DISTINCT FROM 'closed'")
     if keys:
         params.update({f"k{i}": k for i, k in enumerate(keys)})
         where.append(

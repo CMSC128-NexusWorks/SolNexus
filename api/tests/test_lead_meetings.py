@@ -273,3 +273,17 @@ def test_suggested_follow_ups_list_leads_with_a_suggestion_in_the_rules_order(db
     ]
     assert second["next_cursor"] is None and "published_at" in first
     assert quiet not in {row["lead_id"] for row in rows}
+
+
+def test_a_lead_closed_since_the_last_publication_leaves_suggested_follow_ups_at_once(db, signed_in, staff):
+    clinic_id, _ = booked_clinic(db, staff["user_id"])
+    publish(db)
+    closed = signed_in.patch(
+        f"/api/v1/clinics/{clinic_id}",
+        json={"version": 1, "status_code": "closed", "reason": "Accepted suggested follow-up: Consider closing"},
+    )
+    assert closed.status_code == 200, closed.text
+
+    listed = signed_in.get("/api/v1/leads/suggested").json()["items"]
+
+    assert str(clinic_id) not in {row["lead_id"] for row in listed}  # silver still says demo_upcoming

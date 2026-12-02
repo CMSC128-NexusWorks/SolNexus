@@ -91,7 +91,8 @@ Lead rows carry `intent`, `waiting_on` and `suggested_action` as of `published_a
 ([calendar contract, API and dashboard](google-calendar-v1.md#api-and-dashboard)). **`GET /api/v1/leads/suggested`**
 (`limit` 1 to 100, `cursor`, publication metadata, the lead-row shape) lists the leads with a suggested action, in the
 rules' order (`demo_upcoming` first, `prospect_quiet` last), then by clinic name: the dashboard's **Suggested
-follow-ups** view, next to Due today (SNX-75).
+follow-ups** view, next to Due today (SNX-75). The suggestion is a snapshot but the status is read live, so a lead staff
+closed since the last publication leaves the list at once.
 
 Accepting a suggestion is an ordinary audited row edit (`PATCH /clinics/{id}` or `/inquiries/{id}`) that staff review
 before saving. The dashboard proposes:
