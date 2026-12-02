@@ -248,6 +248,9 @@ services:
       GOOGLE_GMAIL_API_ROOT: http://google-workspace-mock:8090/gmail/v1/users/me
       GOOGLE_CALENDAR_API_ROOT: http://google-workspace-mock:8090/calendar/v3
       GOOGLE_INTERNAL_DOMAINS: soltech.example.test
+      # The master measures the backfill window from the real clock, the mock's events sit around its fixed seed
+      # date: ten years keeps every seeded booking in the window whenever the tests run.
+      GOOGLE_CALENDAR_BACKFILL_DAYS: "3650"
       GOOGLE_TOKEN_URI: http://google-workspace-mock:8090/token
     volumes:
       - ./data-ingestion/google-workspace/contract-tests/fixtures:/contract-fixtures:ro
