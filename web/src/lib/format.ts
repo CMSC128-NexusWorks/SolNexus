@@ -41,6 +41,13 @@ export function formatRelative(value: string, now = new Date()) {
   return rtf.format(Math.round(seconds / 86400), "day");
 }
 
+/** The Asia/Manila business date (YYYY-MM-DD) of an instant: what a next-action date means for it. */
+export function manilaDate(value: string | Date) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(
+    typeof value === "string" ? toDate(value) : value,
+  );
+}
+
 // A bare YYYY-MM-DD is a Manila business date; pin it to Manila noon so it never shifts a day.
 function toDate(value: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T12:00:00+08:00`) : new Date(value);
