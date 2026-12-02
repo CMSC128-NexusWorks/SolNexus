@@ -74,6 +74,17 @@ def history(
     return repo.history(conn, lead_id, limit, cursor)
 
 
+@router.get("/leads/{lead_id}/meetings")
+def lead_meetings(
+    lead_id: UUID,
+    conn: Db,
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = None,
+):
+    """SNX-74: the lead's calendar meetings that pass the live link check (google-calendar-v1.md)."""
+    return repo.meetings(conn, lead_id, limit, cursor)
+
+
 @router.patch("/clinics/{lead_id}")
 def clinic_edit(lead_id: UUID, body: RowEdit, conn: Db, user: CurrentStaff):
     return writes.edit(conn, "clinic", lead_id, body, user.user_id)

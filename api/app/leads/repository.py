@@ -313,3 +313,74 @@ def history(conn, lead_id, limit=50, cursor=None):
     return dict(
         clinic_id=lead["clinic_id"], lead_id=lead_id, items=rows, next_cursor=token
     )
+
+
+# What a meetings item shows (google-calendar-v1.md "API and dashboard"). Never the event's title, description,
+# guests, meeting link or attendee address: silver.meetings does not carry them, and the form answer is the only
+# bronze value read, from the version that is the confirmation evidence.
+MEETING_COLUMNS = """m.meeting_id, m.status, m.starts_at, m.ends_at, m.event_timezone, m.booked_at,
+       m.last_changed_at, m.reschedule_count, m.is_calendly, evidence.raw_calendar_event_id AS booking_event_id"""
+
+# The newest stored version of the event that carries a booking-form clinic name, in silver.meetings' version order.
+BOOKING_EVIDENCE = """LEFT JOIN LATERAL (
+         SELECT v.raw_calendar_event_id, v.parsed_payload -> 'calendly' ->> 'clinic_name' AS form_clinic_name
+         FROM bronze.raw_calendar_events v
+         WHERE v.source_account_id = m.source_account_id AND v.source_calendar_id = m.source_calendar_id
+           AND v.source_event_id = m.source_event_id
+           AND nullif(btrim(v.parsed_payload -> 'calendly' ->> 'clinic_name'), '') IS NOT NULL
+         ORDER BY v.source_updated_at DESC NULLS LAST, v.ingested_at DESC, v.source_etag DESC
+         LIMIT 1
+       ) evidence ON true"""
+
+
+def meetings(conn, lead_id, limit=50, cursor=None):
+    """A clinic's or open inquiry's meetings that pass the live link check, upcoming first, then the rest.
+
+    Upcoming (not cancelled, starting after the reference time) come earliest first; everything else, cancelled
+    meetings included, latest first. The reference time is the first page's and travels in the cursor, so a meeting
+    that starts while staff page through the list cannot move between the two groups and be skipped or repeated.
+    """
+    lead = detail(conn, lead_id)
+    scope = {"meetings": str(lead_id)}
+    keys = decode_cursor(cursor, scope, 4)
+    reference = keys[0] if keys else datetime.now(timezone.utc).isoformat()
+    params = {"id": lead_id, "limit": limit + 1, "reference": reference}
+    if lead["record_type"] == "clinic":
+        source, condition = f"silver.meetings m {CALENDAR_LIVE_LINK}", "r.clinic_id = :id"
+    else:
+        source, condition = f"silver.meetings m {INQUIRY_MEETING}", f"i.inquiry_id = :id AND {NO_LIVE_CLINIC_LINK}"
+    upcoming = "(m.status <> 'cancelled' AND m.starts_at > CAST(:reference AS timestamptz))"
+    # group 0 = upcoming, 1 = the rest. Within a group one ascending number: the start for upcoming, the negated
+    # start for the rest (latest first), and meetings without a time last. meeting_id breaks ties.
+    group = f"CASE WHEN {upcoming} THEN 0 ELSE 1 END"
+    position = (
+        f"CASE WHEN {upcoming} THEN extract(epoch FROM m.starts_at) "
+        "ELSE coalesce(-extract(epoch FROM m.starts_at), 1e15) END"
+    )
+    if keys:
+        params.update(k1=keys[1], k2=keys[2], k3=keys[3])
+        condition += (
+            f" AND ({group}, {position}, m.meeting_id::text)"
+            " > (CAST(:k1 AS int), CAST(:k2 AS numeric), :k3)"
+        )
+    # An inquiry's meetings also show what the booking form proposed; a clinic is already named.
+    proposed = "evidence.form_clinic_name" if lead["record_type"] == "inquiry" else "NULL::text"
+    sql = f"""SELECT {MEETING_COLUMNS}, {proposed} AS proposed_clinic_name,
+       {group} AS _group, {position} AS _position, m.meeting_id::text AS _id
+       FROM {source} {BOOKING_EVIDENCE}
+       WHERE {condition}
+       ORDER BY _group, _position, _id LIMIT :limit"""
+    rows = [dict(r) for r in conn.execute(text(sql), params).mappings()]
+    more = len(rows) > limit
+    rows = rows[:limit]
+    token = (
+        encode_cursor(scope, [reference, str(rows[-1]["_group"]), str(rows[-1]["_position"]), rows[-1]["_id"]])
+        if more
+        else None
+    )
+    for row in rows:
+        for key in ("_group", "_position", "_id"):
+            row.pop(key)
+    return dict(
+        lead_id=lead_id, clinic_id=lead["clinic_id"], items=rows, next_cursor=token, **metadata(conn)
+    )

@@ -155,3 +155,98 @@ def test_an_email_inquiry_keeps_the_email_to_ask_action(db, signed_in):
     assert row["next_action"] == "request_clinic_name"
     assert row["proposed_clinic_name"] is None and row["next_meeting_at"] is None
     assert row["intent"] == "email_inquiry"  # its own inbound messages count now (SNX-73)
+
+
+# --- GET /api/v1/leads/{lead_id}/meetings ---
+
+
+def meetings_of(client, lead_id, **params):
+    response = client.get(f"/api/v1/leads/{lead_id}/meetings", params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_a_clinics_meetings_come_upcoming_first_then_the_rest_latest_first(db, signed_in, staff):
+    clinic_id, events = booked_clinic(db, staff["user_id"])
+    publish(db)
+
+    page = meetings_of(signed_in, clinic_id)
+
+    by_id = {item["meeting_id"]: item for item in page["items"]}
+    order = [(item["status"], datetime.fromisoformat(item["starts_at"])) for item in page["items"]]
+    assert order == [
+        ("scheduled", starts_at(db, events["next"])),  # upcoming
+        ("cancelled", starts_at(db, events["sooner_cancelled"])),  # the rest, latest first: cancelled included
+        ("scheduled", starts_at(db, events["held"])),
+    ]
+    assert page["clinic_id"] == str(clinic_id) and page["next_cursor"] is None and "published_at" in page
+    item = next(iter(by_id.values()))
+    # Only the contract's fields: no titles, descriptions, guests, links or attendee addresses.
+    assert set(item) == {
+        "meeting_id", "status", "starts_at", "ends_at", "event_timezone", "booked_at", "last_changed_at",
+        "reschedule_count", "is_calendly", "booking_event_id", "proposed_clinic_name",
+    }
+    assert all(item["proposed_clinic_name"] is None for item in page["items"])  # a clinic is already named
+
+
+def test_a_revoked_mapping_hides_the_clinics_meetings_at_once(db, signed_in, staff):
+    clinic_id, _ = booked_clinic(db, staff["user_id"])
+    publish(db)
+    db.execute(
+        text("UPDATE app.clinic_source_identities SET revoked_at = now(), revoked_by = :actor, revoke_reason = 'test' "
+             "WHERE clinic_id = :clinic"),
+        dict(actor=staff["user_id"], clinic=clinic_id),
+    )
+
+    assert meetings_of(signed_in, clinic_id)["items"] == []
+
+
+def test_an_inquirys_meetings_carry_the_booking_evidence_and_the_forms_proposal(db, signed_in):
+    participant = "dana@brightside.example.test"
+    version, event_id = booking(db, participant, 3, clinic_name="Brightside Family Clinic")
+    resolve(db, version, event_id)
+    identity = db.execute(
+        text(
+            """INSERT INTO app.lead_inquiries
+               (source_channel, source_account_id, external_participant_id, origin_raw_calendar_event_id, email)
+               VALUES ('gmail', :account, :participant, :version, :participant) RETURNING inquiry_id"""
+        ),
+        dict(account=ACCOUNT, participant=participant, version=version),
+    ).scalar_one()
+    publish(db)
+
+    page = meetings_of(signed_in, identity)
+
+    assert page["clinic_id"] is None
+    [item] = page["items"]
+    assert (item["booking_event_id"], item["proposed_clinic_name"]) == (version, "Brightside Family Clinic")
+    assert item["is_calendly"] is True and item["status"] == "scheduled"
+
+
+def test_meetings_page_with_a_cursor_in_a_stable_order(db, signed_in, staff):
+    clinic_id, _ = booked_clinic(db, staff["user_id"])
+    publish(db)
+    everything = [item["meeting_id"] for item in meetings_of(signed_in, clinic_id)["items"]]
+
+    seen, cursor = [], None
+    while True:
+        page = meetings_of(signed_in, clinic_id, limit=1, **({"cursor": cursor} if cursor else {}))
+        seen += [item["meeting_id"] for item in page["items"]]
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+
+    assert seen == everything and len(seen) == 3
+
+
+def test_a_cursor_from_another_lead_or_a_missing_lead_is_refused(db, signed_in, staff):
+    clinic_id, _ = booked_clinic(db, staff["user_id"])
+    other, _ = booked_clinic(db, staff["user_id"], participant="other@example.test")
+    publish(db)
+    cursor = meetings_of(signed_in, clinic_id, limit=1)["next_cursor"]
+
+    stolen = signed_in.get(f"/api/v1/leads/{other}/meetings", params={"cursor": cursor})
+    missing = signed_in.get(f"/api/v1/leads/{uuid4()}/meetings")
+
+    assert stolen.status_code == 422 and stolen.json()["error"]["code"] == "invalid_cursor"
+    assert missing.status_code == 404
