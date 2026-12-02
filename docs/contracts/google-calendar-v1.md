@@ -151,12 +151,13 @@ latest `ingested_at`, then etag as a tie-break; a version without `source_update
 | `last_changed_at` | Latest version's `source_updated_at` |
 | `reschedule_count` | Number of versions whose start time differs from the previous version's that carried one (a cancellation is not a reschedule) |
 | `is_calendly` | Suggestion derived from Calendly markers in the payload (`parsed_payload.calendly` present); not evidence |
-| `external_participant_id` | Latest version's external attendee |
+| `external_participant_id` | The invitee named by the latest version that names one. Google's minimal cancellation names none, so a cancelled meeting keeps its invitee, and its lead |
+| `latest_raw_calendar_event_id` | The bronze version `status` comes from, for lineage |
 
 `silver.leads` gains `next_meeting_at` (earliest linked, non-cancelled meeting starting after `published_at`) and
 `last_meeting_at` (latest linked, non-cancelled meeting that has started). The same read-time link check as clinic
 history applies: a meeting is shown under a clinic only while its resolution is `linked` **and** the active mapping for
-the latest version's identity key names the same clinic. A meeting not linked to a clinic belongs to the open inquiry
+its identity key (`gmail`, account, `external_participant_id`) names the same clinic. A meeting not linked to a clinic belongs to the open inquiry
 with the same identity key, if any. These and the other follow-up signals (intent, who is waiting, suggested action,
 the booking form's proposed clinic details) are defined in the [lead follow-up contract](lead-follow-up-v1.md).
 
