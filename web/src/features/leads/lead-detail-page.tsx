@@ -4,8 +4,9 @@ import { Button } from "@/components/ui/button";
 import { DataState } from "./data-state";
 import { LeadTable } from "./lead-table";
 import { ConfirmClinic } from "./confirm-clinic";
+import { MeetingsList } from "./meetings-list";
 
-/** History paginates separately and retains the originating list's filters. */
+/** History paginates separately and retains the originating list's filters. Meetings (SNX-75) share the panel. */
 export function LeadDetailPage() {
   const { clinicId = "" } = useParams();
   const location = useLocation();
@@ -23,6 +24,7 @@ export function LeadDetailPage() {
       </h1>
       <DataState pending={lead.isPending} error={lead.error} retry={() => void lead.refetch()} />
       {lead.data && <LeadTable rows={[lead.data]} empty="Lead not found." />}
+      {clinicId && <MeetingsList leadId={clinicId} />}
       <section aria-labelledby="history-heading" className="grid gap-3">
         <h2 id="history-heading" className="text-lg font-semibold">
           Interaction history
