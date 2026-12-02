@@ -1,5 +1,13 @@
 import { apiDownload, apiFetch } from "./client";
-import type { HistoryPage, LeadRow, LeadsPage, LeadsQuery, PipelineStatus } from "./types";
+import type {
+  ClinicMatchesPage,
+  HistoryPage,
+  LeadRow,
+  LeadsPage,
+  LeadsQuery,
+  MeetingsPage,
+  PipelineStatus,
+} from "./types";
 
 export function getLeads(query: LeadsQuery = {}) {
   return apiFetch<LeadsPage>("/leads", { query: { ...query } });
@@ -39,15 +47,22 @@ export const updateLead = (row: LeadRow, changes: RowChanges, reason: string) =>
     method: "PATCH",
     body: { ...changes, version: row.version, reason },
   });
-export interface Confirmation {
+interface ConfirmationBase {
   version: number;
   clinic_name: string;
   clinic_id?: string;
-  question_message_id: string;
-  reply_message_id: string;
   confirm_source_mapping: true;
   reason: string;
 }
+/**
+ * Exactly one kind of evidence (SNX-74): SolTech's question and the lead's later reply, or the demo booking whose form
+ * named the clinic (`booking_event_id` from the inquiry's meetings). The API refuses both or neither.
+ */
+export type Confirmation = ConfirmationBase &
+  (
+    | { question_message_id: string; reply_message_id: string; booking_event_id?: never }
+    | { booking_event_id: string; question_message_id?: never; reply_message_id?: never }
+  );
 export const confirmClinic = (id: string, body: Confirmation) =>
   apiFetch<LeadRow>(`/inquiries/${id}/confirm-clinic`, { method: "POST", body });
 
@@ -60,3 +75,12 @@ export const downloadLeadsExport = () => apiDownload("/leads/export");
 export function getLeadHistory(clinicId: string, cursor?: string) {
   return apiFetch<HistoryPage>(`/leads/${clinicId}/history`, { query: { cursor } });
 }
+
+/** A clinic's or open inquiry's meetings that pass the live identity-link check (SNX-74). */
+export function getLeadMeetings(leadId: string, cursor?: string) {
+  return apiFetch<MeetingsPage>(`/leads/${leadId}/meetings`, { query: { cursor } });
+}
+
+/** Existing clinics an open inquiry may already be, to link rather than duplicate (SNX-74). */
+export const getClinicMatches = (inquiryId: string) =>
+  apiFetch<ClinicMatchesPage>(`/inquiries/${inquiryId}/clinic-matches`);

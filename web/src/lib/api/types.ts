@@ -19,6 +19,12 @@ export type RecordType = "clinic" | "inquiry";
 
 export type ClinicNameState = "confirmed" | "unknown";
 
+/** Lead follow-up signals (docs/contracts/lead-follow-up-v1.md): suggestions derived from evidence, never staff state. */
+export type Intent = "demo_booked" | "email_inquiry";
+export type WaitingOn = "soltech" | "prospect";
+export type SuggestedAction =
+  "demo_upcoming" | "demo_follow_up" | "reply_owed" | "suggest_close" | "prospect_quiet";
+
 /** One row in Due today, Needs clinic name or All leads. */
 export interface LeadRow {
   lead_id: string;
@@ -34,7 +40,11 @@ export interface LeadRow {
   status_code: StatusCode | null;
   /** ISO date (YYYY-MM-DD) in the Asia/Manila business calendar. */
   next_action_date: string | null;
-  next_action?: "request_clinic_name" | null;
+  /**
+   * For an inquiry: "request_clinic_name" (email to ask), or "confirm_proposed_name" when a demo booking's form
+   * proposed a clinic name that staff can confirm (SNX-74).
+   */
+  next_action?: "request_clinic_name" | "confirm_proposed_name" | null;
   next_step?: string | null;
   /** Most recent linked interaction topic, a suggestion distinct from the operational next step. */
   latest_topic?: string | null;
@@ -51,6 +61,63 @@ export interface LeadRow {
   province?: string | null;
   municipality?: string | null;
   address?: string | null;
+  // --- SNX-74, docs/contracts/google-calendar-v1.md "API and dashboard" ---
+  /** UTC instant of the next non-cancelled meeting; read live, so a revoked identity link hides it at once. */
+  next_meeting_at?: string | null;
+  /** Follow-up signals as of `published_at`; null before the lead's first silver publication. */
+  intent?: Intent | null;
+  waiting_on?: WaitingOn | null;
+  suggested_action?: SuggestedAction | null;
+  /**
+   * Inquiry rows only: what the prospect typed into the booking form. A proposal, never the clinic name: render it
+   * labelled as coming from the booking form, and keep `clinic_name` null until staff confirm.
+   */
+  proposed_clinic_name?: string | null;
+  proposed_contact_person?: string | null;
+  proposed_contact_number?: string | null;
+  proposal_source?: "booking_form" | null;
+}
+
+/** One calendar meeting of a lead (GET /leads/{lead_id}/meetings). No titles, guests, links or addresses. */
+export interface Meeting {
+  meeting_id: string;
+  status: "scheduled" | "tentative" | "cancelled";
+  /** UTC instants; a cancelled meeting keeps the time it was cancelled from. */
+  starts_at: string | null;
+  ends_at: string | null;
+  event_timezone: string | null;
+  booked_at: string | null;
+  last_changed_at: string | null;
+  reschedule_count: number;
+  /** Suggestion from Calendly markers; not evidence. */
+  is_calendly: boolean;
+  /** The stored booking version carrying the form's answers: the evidence confirm-clinic accepts. */
+  booking_event_id: string | null;
+  /** On an inquiry's meetings only: the form's clinic name for that booking. */
+  proposed_clinic_name: string | null;
+}
+
+export interface MeetingsPage extends Publication {
+  lead_id: string;
+  clinic_id: string | null;
+  /** Upcoming first (earliest first), then the rest (latest first), cancelled included. */
+  items: Meeting[];
+  next_cursor: string | null;
+}
+
+/** Why an existing clinic may be the inquiry (the import's candidates-v1 rules). */
+export type ClinicMatchBasis = "shared_email" | "exact_name" | "similar_name" | "shared_phone";
+
+export interface ClinicMatch {
+  clinic_id: string;
+  clinic_name: string;
+  version: number;
+  basis: ClinicMatchBasis[];
+}
+
+/** GET /inquiries/{inquiry_id}/clinic-matches: suggestions only, strongest first, at most 20. */
+export interface ClinicMatchesPage {
+  items: ClinicMatch[];
 }
 
 /** Freshness metadata returned with lead lists. */
