@@ -27,6 +27,8 @@ x-airflow-common: &airflow-common
     GOOGLE_WORKSPACE_MASTER_API_TOKEN: ${GOOGLE_WORKSPACE_MASTER_API_TOKEN:-}
     # Schedules (SNX-33), cron in Asia/Manila. They take effect only once the DAGs are unpaused.
     GMAIL_SYNC_SCHEDULE: ${GMAIL_SYNC_SCHEDULE:-0 * * * *}
+    # A quarter hour after Gmail, so the two scans do not start together (SNX-72).
+    CALENDAR_SYNC_SCHEDULE: ${CALENDAR_SYNC_SCHEDULE:-15 * * * *}
     SILVER_REFRESH_SCHEDULE: ${SILVER_REFRESH_SCHEDULE:-30 * * * *}
     DBT_PROJECT_DIR: /opt/airflow/dbt
   volumes:

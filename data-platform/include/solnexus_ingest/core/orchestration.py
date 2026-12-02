@@ -30,6 +30,8 @@ def warehouse_conn() -> Connection:
 # ingest_email emits this after each successful sync, and transform_bronze_to_silver is scheduled on it.
 # It uses a custom scheme so Airflow does not try to validate it as a real Postgres URI.
 GMAIL_BRONZE = Dataset("solnexus://bronze/raw_messages/gmail")
+# ingest_calendar emits this after each successful calendar sync (SNX-72); silver also runs after it.
+CALENDAR_BRONZE = Dataset("solnexus://bronze/raw_calendar_events/google_calendar")
 
 # Schedules are crons in Manila time, so they read the way SolTech staff talk about them.
 SCHEDULE_TIMEZONE = "Asia/Manila"

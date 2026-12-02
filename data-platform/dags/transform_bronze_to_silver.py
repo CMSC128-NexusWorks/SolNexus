@@ -1,8 +1,8 @@
 """dbt bronze/app -> silver build and atomic publication (SNX-33).
 
-Runs after every successful ingest_email run (GMAIL_BRONZE dataset), and also hourly at :30 Manila time
-(SILVER_REFRESH_SCHEDULE). The hourly run means spreadsheet imports and staff edits in app.* reach
-silver even while Gmail ingestion is down, e.g. waiting for re-consent.
+Runs after every successful ingest_email or ingest_calendar run (GMAIL_BRONZE or CALENDAR_BRONZE dataset),
+and also hourly at :30 Manila time (SILVER_REFRESH_SCHEDULE). The hourly run means spreadsheet imports and staff
+edits in app.* reach silver even while both ingestions are down, e.g. waiting for re-consent.
 
 build_silver runs `dbt build` into silver_build. publish_silver swaps that schema in and marks the run
 'succeeded' in one transaction (solnexus_ingest.silver). A failed build or failed dbt test leaves the
@@ -21,7 +21,7 @@ from airflow.operators.python import get_current_context
 from airflow.timetables.datasets import DatasetOrTimeSchedule
 from airflow.timetables.trigger import CronTriggerTimetable
 
-from solnexus_ingest.core.orchestration import GMAIL_BRONZE, SCHEDULE_TIMEZONE, warehouse_conn
+from solnexus_ingest.core.orchestration import CALENDAR_BRONZE, GMAIL_BRONZE, SCHEDULE_TIMEZONE, warehouse_conn
 from solnexus_ingest.core.runs import SILVER_PUBLISH, airflow_failure_callbacks
 
 DBT_PROJECT_DIR = os.environ.get("DBT_PROJECT_DIR") or "/opt/airflow/dbt"
@@ -37,7 +37,9 @@ callbacks = airflow_failure_callbacks(SILVER_PUBLISH)
     start_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
     schedule=DatasetOrTimeSchedule(
         timetable=CronTriggerTimetable(FALLBACK_SCHEDULE, timezone=SCHEDULE_TIMEZONE),
-        datasets=[GMAIL_BRONZE],
+        # `|`, not a list: a list waits until ALL datasets update, so a Gmail-only hour would never rebuild silver.
+        # Silver rebuilds after either ingest (architecture decision 3: one ingest DAG per source).
+        datasets=(GMAIL_BRONZE | CALENDAR_BRONZE),
     ),
     catchup=False,
     # Two runs would build into and swap the same staging schema. Later triggers queue instead.
