@@ -309,7 +309,7 @@
   },
   "leads": {
     "request": "/api/v1/leads?status=contacted&q=harbor&limit=20",
-    "response": {"as_of": "2026-10-19T03:00:00Z", "published_at": "2026-10-19T02:55:00Z", "items": [{"lead_id": "10000000-0000-4000-8000-000000000001", "record_type": "clinic", "clinic_id": "10000000-0000-4000-8000-000000000001", "clinic_name": "Harborview Clinic", "clinic_name_state": "confirmed", "status_code": "contacted", "next_action_date": "2026-10-20", "last_contact_at": null, "pending_projection": true}], "next_cursor": null},
+    "response": {"as_of": "2026-10-19T03:00:00Z", "published_at": "2026-10-19T02:55:00Z", "items": [{"lead_id": "10000000-0000-4000-8000-000000000001", "record_type": "clinic", "clinic_id": "10000000-0000-4000-8000-000000000001", "clinic_name": "Harborview Clinic", "clinic_name_state": "confirmed", "status_code": "contacted", "next_action_date": "2026-10-20", "last_contact_at": null, "pending_projection": true, "next_meeting_at": "2026-10-22T02:00:00Z", "intent": "demo_booked", "waiting_on": "prospect", "suggested_action": "demo_upcoming", "proposed_clinic_name": null, "proposed_contact_person": null, "proposed_contact_number": null, "proposal_source": null}], "next_cursor": null},
     "unknown_name_item": {"lead_id": "70000000-0000-4000-8000-000000000001", "record_type": "inquiry", "clinic_id": null, "clinic_name": null, "clinic_name_state": "unknown", "next_action": "request_clinic_name", "next_action_date": null, "version": 1}
   },
   "due_cases": [
@@ -349,5 +349,14 @@
     {"case": "same_file_reupload", "expected_action": "return_completed_batch_without_clinic_changes"},
     {"case": "changed_file_after_staff_edit", "expected_action": "do_not_overwrite_staff_value"}
   ],
+  "booking_inquiry": {
+    "note": "SNX-74. An unknown person booked a demo through SolTech's Calendly form: the inquiry shows the form's answers as a proposal, and the booking is the confirmation evidence (google-calendar-v1.md, API and dashboard).",
+    "dashboard_row": {"lead_id": "70000000-0000-4000-8000-000000000002", "record_type": "inquiry", "clinic_id": null, "clinic_name": null, "clinic_name_state": "unknown", "next_action": "confirm_proposed_name", "next_action_date": null, "version": 1, "next_meeting_at": "2026-10-22T02:00:00Z", "intent": "demo_booked", "waiting_on": null, "suggested_action": "demo_upcoming", "proposed_clinic_name": "Brightside Family Clinic", "proposed_contact_person": "Dana Example", "proposed_contact_number": "0900-000-0002", "proposal_source": "booking_form"},
+    "meetings_request": "/api/v1/leads/70000000-0000-4000-8000-000000000002/meetings?limit=20",
+    "meetings_response": {"as_of": "2026-10-19T03:00:00Z", "published_at": "2026-10-19T02:55:00Z", "lead_id": "70000000-0000-4000-8000-000000000002", "clinic_id": null, "items": [{"meeting_id": "60000000-0000-4000-8000-000000000001", "status": "scheduled", "starts_at": "2026-10-22T02:00:00Z", "ends_at": "2026-10-22T02:30:00Z", "event_timezone": "Asia/Manila", "booked_at": "2026-10-18T06:00:00Z", "last_changed_at": "2026-10-18T06:00:00Z", "reschedule_count": 0, "is_calendly": true, "booking_event_id": "51000000-0000-4000-8000-000000000001", "proposed_clinic_name": "Brightside Family Clinic"}], "next_cursor": null},
+    "clinic_matches_response": {"items": [{"clinic_id": "10000000-0000-4000-8000-000000000006", "clinic_name": "Brightside Clinic", "version": 3, "basis": ["similar_name"]}]},
+    "confirm_request": {"version": 1, "clinic_name": "Brightside Family Clinic", "booking_event_id": "51000000-0000-4000-8000-000000000001", "confirm_source_mapping": true, "reason": "Staff reviewed the booking form's clinic name"},
+    "two_kinds_of_evidence_error": {"error": {"code": "invalid_evidence", "message": "Give either a question and reply, or a booking, as evidence", "details": []}}
+  },
   "export": {"format_marker": "solnexus-leads-v1", "columns": ["lead_id", "record_type", "clinic_name", "clinic_name_state", "contact_person", "contact_number", "email", "region", "province", "municipality", "address", "status_code", "next_action_date", "next_step", "calling_notes", "person_spoken_to", "point_person", "discovery_source", "last_contact_at", "origin"], "includes_manual_and_imported": true, "includes_raw_messages": false, "unknown_name_case": {"record_type": "inquiry", "clinic_name": null, "clinic_name_state": "unknown"}}
 }

@@ -163,16 +163,57 @@ the booking form's proposed clinic details) are defined in the [lead follow-up c
 
 ## API and dashboard
 
-- `GET /api/v1/leads/{clinic_id}/meetings`: linked meetings, upcoming first then past by start time, with the same
-  pagination and `published_at` metadata as history.
-- Lead rows in `GET /api/v1/leads` and `GET /api/v1/leads/due` gain `next_meeting_at`.
-- Inquiry rows gain `proposed_clinic_name`, `proposed_contact_person`, `proposed_contact_number` and
-  `proposal_source` (`booking_form`), from the latest booking linked to the inquiry; all null for email-only inquiries.
-- `POST /api/v1/inquiries/{inquiry_id}/confirm-clinic` accepts a booking as evidence (`booking_event_id`) instead of
-  the question/reply message pair, for an inquiry whose identity key is that booking's invitee.
-- The dashboard shows **Next meeting** on lead rows and the meetings list in the lead's history panel. A booking
-  inquiry shows its proposed name with a **Confirm** action instead of "Clinic name unknown" and "Email to ask". Exact
-  layout follows the wireframes' structure and is settled in the frontend ticket.
+Settled with SNX-74 (December 2, 2026). Every route is on the authenticated router.
+
+**Lead rows** in `GET /api/v1/leads`, `GET /api/v1/leads/due` and `GET /api/v1/leads/{lead_id}` gain:
+
+| Field | Source | Meaning |
+|---|---|---|
+| `next_meeting_at` | Read time | Earliest start of the lead's non-cancelled meetings after `as_of` that pass the **live** link check below, so a revoked mapping hides a meeting at once, like `last_contact_at` |
+| `intent`, `waiting_on`, `suggested_action` | `silver.leads` as of `published_at` | The [lead follow-up](lead-follow-up-v1.md) signals; null until the lead's first publication |
+| `proposed_clinic_name`, `proposed_contact_person`, `proposed_contact_number`, `proposal_source` | `silver.leads` as of `published_at` | Inquiry rows only: the booking form's answers, labelled `booking_form`; null for clinics and email-only inquiries |
+
+An inquiry row with a proposal has `next_action: "confirm_proposed_name"` instead of `"request_clinic_name"`: the
+dashboard shows the proposed name, labelled as coming from the booking form, with a **Confirm** action, instead of
+"Clinic name unknown" and "Email to ask". Its `clinic_name` stays null until staff confirm.
+
+**`GET /api/v1/leads/{lead_id}/meetings`** (`limit` 1 to 100, default 50; opaque `cursor`), for a clinic or an open
+inquiry, as history is. Items come from `silver.meetings` and pass a **live** link check: for a clinic, the event's
+`app.calendar_event_resolutions` row is `linked` to it **and** the active mapping for the meeting's identity key names
+it; for an inquiry, the meeting's identity key is the inquiry's and no live clinic link exists. Upcoming meetings come
+first (earliest first), then the rest (latest first); cancelled meetings are included with their status.
+
+| Field | Meaning |
+|---|---|
+| `meeting_id`, `status`, `starts_at`, `ends_at`, `event_timezone` | As in `silver.meetings` |
+| `booked_at`, `last_changed_at`, `reschedule_count`, `is_calendly` | As in `silver.meetings` |
+| `booking_event_id` | The stored version (`bronze.raw_calendar_events.raw_calendar_event_id`) that carries the booking form's answers, or null: the evidence `confirm-clinic` accepts |
+| `proposed_clinic_name` | That version's clinic-name answer, on an inquiry's meetings only (null on a clinic's) |
+
+The response also carries `lead_id`, `clinic_id` (null for an inquiry), `next_cursor` and the publication metadata
+(`as_of`, `published_at`, ...). No titles, descriptions, guests, meeting links or attendee addresses are returned.
+
+**`POST /api/v1/inquiries/{inquiry_id}/confirm-clinic`** takes **exactly one** kind of evidence: the existing
+`question_message_id` and `reply_message_id`, **or** `booking_event_id`. Otherwise `422 invalid_evidence`. A booking is
+valid evidence when that stored version belongs to the inquiry's account, names the inquiry's invitee (its identity
+key), and carries a booking-form clinic name. Staff may correct the proposed name; `reason` is required either way, and
+the audit events record the booking version as evidence (`evidence_calendar_event_ids`). Everything else is as for the
+email evidence: version check, conflicts, an existing `clinic_id` or a new clinic, the mapping, the closed inquiry. The
+evidence booking's resolution is linked in the same transaction; the person's other messages **and calendar events**
+are re-evaluated by the same bounded, resumable replay job.
+
+**`GET /api/v1/inquiries/{inquiry_id}/clinic-matches`** lists up to 20 existing clinics a staff member should consider
+before creating a new one (FR-20, "link a known clinic rather than duplicate it"). Each item has `clinic_id`,
+`clinic_name`, `version` and `basis`, a list of:
+
+| Basis | Matches when |
+|---|---|
+| `shared_email` | The clinic's email equals the inquiry's invitee address (case-insensitive) |
+| `exact_name` / `similar_name` | The clinic's name matches the proposed clinic name by the import's `candidates-v1` keys |
+| `shared_phone` | The clinic's number and the proposed contact number share their last 10 digits |
+
+Matches are suggestions for review only: nothing links or merges until staff confirm. An inquiry without a proposal
+can still match by email.
 
 When these shapes land, `web/src/lib/api/types.ts` and `web/src/mocks/` change in the same PR, as for every contract
 change. Likewise, tables join the ownership table in [the Phase 1 data and API contract](phase1-data-api-v1.md) in
