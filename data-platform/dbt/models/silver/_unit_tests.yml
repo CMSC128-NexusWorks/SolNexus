@@ -88,7 +88,9 @@ unit_tests:
       - input: ref('stg_app__lead_inquiries')
         format: sql
         rows: |
-          select i.inquiry_id::uuid, i.name_state::text as clinic_name_state, null::text as contact_person,
+          select i.inquiry_id::uuid, 'gmail'::text as source_channel, 'test-mailbox'::text as source_account_id,
+                 i.email::text as external_participant_id,
+                 i.name_state::text as clinic_name_state, null::text as contact_person,
                  null::text as contact_number, i.email::text, null::text as status_code,
                  null::date as next_action_date, null::text as next_step, null::text as calling_notes,
                  i.state::text, 1 as version
