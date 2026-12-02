@@ -180,6 +180,9 @@ def build_master_app_from_environment() -> FastAPI:
             account=settings.google_account_email,
             label_id=settings.gmail_label_id,
             backfill_query=settings.gmail_backfill_query,
+            internal_domains=settings.google_internal_domains,
+            excluded_senders=settings.gmail_excluded_senders,
+            include_label_id=settings.gmail_include_label_id,
         ),
         max_concurrent_scans=settings.max_concurrent_scans,
         calendar=CalendarScanConfig(

@@ -80,6 +80,10 @@ class GmailScanConfig:
     account: str
     label_id: str | None
     backfill_query: str | None
+    # Gmail selection (SNX-77). Defaults select by the rules alone, with only the mailbox itself internal.
+    internal_domains: frozenset[str] = frozenset()
+    excluded_senders: frozenset[str] = frozenset()
+    include_label_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -282,7 +286,14 @@ class ScanRunner:
         if reached != self._gmail.account:
             # Addresses stay out of the summary (it reaches the dashboard); the log names neither either.
             raise AccountMismatch("the token file reaches a different mailbox than GOOGLE_ACCOUNT_EMAIL")
-        settings = SyncSettings(label_id=self._gmail.label_id, backfill_query=self._gmail.backfill_query)
+        config = self._gmail
+        settings = SyncSettings(
+            label_id=config.label_id,
+            backfill_query=config.backfill_query,
+            internal_domains=config.internal_domains,
+            excluded_senders=config.excluded_senders,
+            include_label_id=config.include_label_id,
+        )
         return self._sync(client, conn, settings, job_run_id=job_run_id)
 
     def _calendar_work(self, conn: Any, job_run_id: str) -> dict[str, Any]:

@@ -20,7 +20,7 @@ from services.scan_records import ActiveScanExists
 from services.scan_runner import CalendarScanConfig, GmailScanConfig, ScanRunner, ScanSourceNotImplemented
 from tests.fake_calendar import FakeCalendar
 from tests.fake_gmail import FakeMailbox
-from tests.gmail_messages import inbound
+from tests.gmail_messages import api_message, inbound, rfc822
 
 
 @pytest.fixture
@@ -42,7 +42,8 @@ def mailbox(db, parties) -> FakeMailbox:
     db.commit()
 
 
-def make_runner(database, account: str, client_factory) -> ScanRunner:
+def make_runner(database, account: str, client_factory, **selection) -> ScanRunner:
+    """selection: GmailScanConfig's selection settings (internal_domains, excluded_senders, include_label_id)."""
     config = GmailScanConfig(
         token_file=Path("/unused"),
         token_uri="http://unused/token",
@@ -50,6 +51,7 @@ def make_runner(database, account: str, client_factory) -> ScanRunner:
         account=account,
         label_id=None,
         backfill_query=None,
+        **selection,
     )
     return ScanRunner(database, config, max_concurrent_scans=2, gmail_client_factory=client_factory)
 
@@ -69,6 +71,26 @@ def test_a_scan_runs_in_the_background_and_records_success(database, db, mailbox
     assert finished.status == "succeeded" and finished.mode == "full"
     assert finished.counts["inserted"] == 1 and "mode" not in finished.counts
     assert finished.started_at and finished.finished_at and finished.error_code is None
+    runner.shutdown()
+
+
+def test_a_gmail_scan_selects_with_the_configured_settings_and_records_the_counts(database, db, mailbox, parties):
+    vendor = rfc822(sender="billing@vendor.example.test", to=parties.mailbox)
+    mailbox.add(api_message("invoice", vendor, thread_id="thr-invoice"))
+    runner = make_runner(
+        database,
+        parties.mailbox,
+        lambda _config: mailbox,
+        internal_domains=frozenset({"soltech.example.test"}),
+        excluded_senders=frozenset({"vendor.example.test"}),
+    )
+
+    queued = runner.start_scan("gmail", requested_by="airflow:test-run")
+    runner.wait_for_scan(queued.scan_id, timeout=30)
+
+    counts = scan_row(db, queued.scan_id).counts
+    assert (counts["included_external_contact"], counts["skipped_excluded_sender"]) == (1, 1)
+    assert "invoice" not in mailbox.fetched
     runner.shutdown()
 
 
