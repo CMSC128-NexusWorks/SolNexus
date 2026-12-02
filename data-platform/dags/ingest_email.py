@@ -14,11 +14,10 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from airflow.decorators import dag, task
-from airflow.exceptions import AirflowFailException
 from airflow.operators.python import get_current_context
 from airflow.timetables.trigger import CronTriggerTimetable
 
-from solnexus_ingest.core.orchestration import GMAIL_BRONZE, SCHEDULE_TIMEZONE, warehouse_conn
+from solnexus_ingest.core.orchestration import GMAIL_BRONZE, SCHEDULE_TIMEZONE
 from solnexus_ingest.core.runs import GMAIL_INGEST, airflow_failure_callbacks
 
 # Hourly is the data/API contract's proposed default, pending team approval and quota validation.
@@ -57,34 +56,9 @@ def ingest_email():
     def sync_gmail() -> dict[str, int | str]:
         """Run one Gmail scan on the master and return its counts (no addresses or content, so safe in XCom)."""
         # Imported inside the task so the scheduler's frequent DAG-file parsing stays fast.
-        from solnexus_ingest.core.runs import mark_running, mark_succeeded
-        from solnexus_ingest.master_scans import MasterScanClient, MasterScanSettings, ScanNeedsOperator
+        from solnexus_ingest.ingest_tasks import run_master_scan
 
-        context = get_current_context()
-        run_id, attempt = context["run_id"], context["ti"].try_number
-
-        conn = warehouse_conn()
-        try:
-            mark_running(conn, GMAIL_INGEST, context["dag"].dag_id, run_id, attempt)
-            client = MasterScanClient(MasterScanSettings.from_environ(os.environ))
-            # The run ID, not the try: a retry of this run adopts its own scan if it is still running, instead
-            # of starting a second one or being refused as a conflict.
-            scan = client.run_scan("gmail", requested_by=f"airflow:ingest_email:{run_id}")
-            # Same shape app.pipeline_runs.counts had before the master existed: the sync mode plus its counts.
-            counts: dict[str, int | str] = {"mode": scan["mode"], **scan["counts"]}
-            # The master committed the bronze rows and checkpoint before reporting success. If this update
-            # fails, the task retries, scans again, finds nothing new and records zero counts: an
-            # under-count, never a duplicate.
-            mark_succeeded(conn, GMAIL_INGEST, run_id, counts, attempt)
-            conn.commit()
-            return {"scan_id": scan["scan_id"], **counts}
-        except ScanNeedsOperator as exc:
-            # Revoked consent, a policy refusal, a wrong account or a rejected API token will not fix itself:
-            # fail now, visibly, without burning retries (data-platform/README.md has the operator steps).
-            # ScanRetryLater and anything unexpected are left to the task's normal retries.
-            raise AirflowFailException(f"Gmail needs operator action: {exc}") from exc
-        finally:
-            conn.close()
+        return run_master_scan("gmail", GMAIL_INGEST, "Gmail", get_current_context())
 
     sync_gmail()
 
