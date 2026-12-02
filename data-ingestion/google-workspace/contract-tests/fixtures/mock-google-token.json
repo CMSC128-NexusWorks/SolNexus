@@ -1,0 +1,6 @@
+{
+  "type": "authorized_user",
+  "client_id": "solnexus-mock-client.apps.example.test",
+  "client_secret": "mock-client-secret-not-a-real-secret",
+  "refresh_token": "mock-refresh-token-not-a-real-secret"
+}

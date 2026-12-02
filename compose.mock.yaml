@@ -1,0 +1,75 @@
+# Local end-to-end run against the mock Google server, never real Google (SNX-76).
+#
+#   docker compose -f compose.yaml -f compose.mock.yaml --profile mock up -d --build
+#
+# What this overlay changes, and why:
+# - The Google Workspace master reads Gmail and Calendar from the mock container, with the mock's public, fake
+#   credentials (contract-tests/fixtures/mock-google-token.json) and the selection settings the contract tests use.
+#   It never sees a real token: .secrets/ is not mounted.
+# - Every service uses its own database, solnexus_mock, so the mock's synthetic data never mixes with the dev
+#   database. Create and migrate it once (data-platform/README.md, "Run against the mock").
+# - The dashboard talks to the real API (VITE_USE_MOCKS=false), so the whole chain is exercised: mock Google ->
+#   master -> bronze -> Airflow -> dbt silver -> API -> browser.
+# All values here are synthetic or local-only; database credentials still come from .env by interpolation.
+
+x-mock-database: &mock-database
+  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/solnexus_mock
+
+x-mock-airflow: &mock-airflow
+  # dbt (profiles.yml) and the DAGs' warehouse connection both point at the mock database.
+  POSTGRES_DB: solnexus_mock
+  AIRFLOW_CONN_SOLNEXUS_DB: '{"conn_type": "postgres", "host": "postgres", "port": 5432, "login": "${POSTGRES_USER}", "password": "${POSTGRES_PASSWORD}", "schema": "solnexus_mock"}'
+  # Shared with the master below; local-only, never a real credential.
+  GOOGLE_WORKSPACE_MASTER_API_TOKEN: local-mock-run-token-0123456789abcdef
+
+services:
+  api:
+    environment:
+      <<: *mock-database
+      # Plain http on localhost: a Secure cookie would not be sent back by every browser.
+      SESSION_COOKIE_SECURE: "false"
+      CORS_ORIGINS: http://localhost:5173
+
+  web:
+    environment:
+      VITE_USE_MOCKS: "false"
+      VITE_API_URL: http://localhost:8000
+
+  google-workspace-master:
+    environment:
+      <<: *mock-database
+      MASTER_ENVIRONMENT: local
+      MASTER_API_TOKEN: local-mock-run-token-0123456789abcdef
+      GOOGLE_TOKEN_FILE: /contract-fixtures/mock-google-token.json
+      GOOGLE_ACCOUNT_EMAIL: sales@soltech.example.test
+      GOOGLE_GMAIL_API_ROOT: http://google-workspace-mock:8090/gmail/v1/users/me
+      GOOGLE_CALENDAR_API_ROOT: http://google-workspace-mock:8090/calendar/v3
+      GOOGLE_TOKEN_URI: http://google-workspace-mock:8090/token
+      GOOGLE_INTERNAL_DOMAINS: soltech.example.test
+      GMAIL_EXCLUDED_SENDERS: cloudhost-vendor.example.test
+      GMAIL_INCLUDE_LABEL_ID: Label_SolNexus
+      GMAIL_LABEL_ID: ""
+      # The mock's data sits around its fixed seed date; a wide window keeps every seeded booking in it.
+      GOOGLE_CALENDAR_BACKFILL_DAYS: "3650"
+    volumes:
+      - ./data-ingestion/google-workspace/contract-tests/fixtures:/contract-fixtures:ro
+    depends_on:
+      google-workspace-mock:
+        condition: service_healthy
+
+  google-workspace-mock:
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/_mock/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  airflow-init:
+    environment:
+      <<: *mock-airflow
+  airflow-scheduler:
+    environment:
+      <<: *mock-airflow
+  airflow-webserver:
+    environment:
+      <<: *mock-airflow
