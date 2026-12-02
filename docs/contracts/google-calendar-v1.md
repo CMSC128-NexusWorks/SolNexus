@@ -196,7 +196,8 @@ The response also carries `lead_id`, `clinic_id` (null for an inquiry), `next_cu
 **`POST /api/v1/inquiries/{inquiry_id}/confirm-clinic`** takes **exactly one** kind of evidence: the existing
 `question_message_id` and `reply_message_id`, **or** `booking_event_id`. Otherwise `422 invalid_evidence`. A booking is
 valid evidence when that stored version belongs to the inquiry's account, names the inquiry's invitee (its identity
-key), and carries a booking-form clinic name. Staff may correct the proposed name; `reason` is required either way, and
+key), and carries a booking-form clinic name, **and** the event is still that person's: the latest version that names
+an invitee names them (the order `silver.meetings` uses). The link rests on that latest version. Staff may correct the proposed name; `reason` is required either way, and
 the audit events record the booking version as evidence (`evidence_calendar_event_ids`). Everything else is as for the
 email evidence: version check, conflicts, an existing `clinic_id` or a new clinic, the mapping, the closed inquiry. The
 evidence booking's resolution is linked in the same transaction; the person's other messages **and calendar events**

@@ -338,7 +338,9 @@ def confirm(conn, identity, body, actor):
             calendar=booking["source_calendar_id"],
             event=booking["source_event_id"],
         )
-        link_event(conn, key, booking["raw_calendar_event_id"], mapping, actor, body.reason)
+        # The link rests on the event's current named version, as replay and ingestion bases do; the audit
+        # events above cite the reviewed form version as the evidence.
+        link_event(conn, key, booking["current_basis"], mapping, actor, body.reason)
     job = conn.execute(
         text("""INSERT INTO app.identity_replay_jobs(mapping_id,changed_by)
       VALUES (:mapping,:actor) RETURNING job_id"""),
@@ -388,13 +390,26 @@ def _booking_evidence(conn, booking_event_id, source, clinic_id):
     """The stored booking version whose form names the clinic: it must be this inquiry's invitee's, on its account.
 
     A calendar event resolves through the Gmail identity key of the same account (identity contract, FR-22), so only
-    a gmail inquiry can be confirmed by a booking. The booking's own resolution must not hold competing evidence.
+    a gmail inquiry can be confirmed by a booking. The event must STILL be this person's: its current invitee, named by
+    the latest version that names one (the order silver.meetings and the replay job use), is the inquiry's. An older
+    version from before the booking passed to someone else is not evidence, or the confirmation would link another
+    person's booking as a staff decision that ingestion never revisits. The booking's own resolution must not hold
+    competing evidence. Returns the evidence version, plus `current_basis`: the version the link rests on.
     """
     booking = (
         conn.execute(
-            text("""SELECT raw_calendar_event_id, source_account_id, source_calendar_id, source_event_id,
-      external_participant_id, nullif(btrim(parsed_payload->'calendly'->>'clinic_name'), '') AS form_clinic_name
-      FROM bronze.raw_calendar_events WHERE raw_calendar_event_id=:id"""),
+            text("""SELECT v.raw_calendar_event_id, v.source_account_id, v.source_calendar_id, v.source_event_id,
+      v.external_participant_id, nullif(btrim(v.parsed_payload->'calendly'->>'clinic_name'), '') AS form_clinic_name,
+      current.raw_calendar_event_id AS current_basis, current.external_participant_id AS current_invitee
+      FROM bronze.raw_calendar_events v
+      LEFT JOIN LATERAL (
+        SELECT c.raw_calendar_event_id, c.external_participant_id FROM bronze.raw_calendar_events c
+        WHERE c.source_account_id = v.source_account_id AND c.source_calendar_id = v.source_calendar_id
+          AND c.source_event_id = v.source_event_id AND c.external_participant_id IS NOT NULL
+        ORDER BY c.source_updated_at DESC NULLS LAST, c.ingested_at DESC, c.source_etag DESC
+        LIMIT 1
+      ) current ON true
+      WHERE v.raw_calendar_event_id=:id"""),
             {"id": booking_event_id},
         )
         .mappings()
@@ -405,6 +420,7 @@ def _booking_evidence(conn, booking_event_id, source, clinic_id):
         or source["source_channel"] != "gmail"
         or booking["source_account_id"] != source["source_account_id"]
         or booking["external_participant_id"] != source["external_participant_id"]
+        or booking["current_invitee"] != source["external_participant_id"]
         or not booking["form_clinic_name"]
     ):
         raise ApiError(

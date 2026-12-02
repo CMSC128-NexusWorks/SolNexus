@@ -97,6 +97,58 @@ def test_someone_elses_booking_or_a_booking_without_a_clinic_name_is_not_evidenc
         assert response.status_code == 422 and response.json()["error"]["code"] == "invalid_evidence"
 
 
+def test_an_older_version_of_a_booking_now_naming_someone_else_is_not_evidence(db, signed_in):
+    # The booking passed to another person: its latest version names them. The old version still names this
+    # inquiry's invitee and carries a clinic name, but confirming with it would link someone else's booking.
+    identity, version, _ = booking_inquiry(db)
+    db.execute(
+        text(
+            """INSERT INTO bronze.raw_calendar_events
+               (source_account_id, source_calendar_id, source_event_id, source_etag, source_updated_at, event_status,
+                external_participant_id, starts_at, ends_at, event_timezone, raw_payload, parsed_payload)
+               SELECT source_account_id, source_calendar_id, source_event_id, 'rebooked-etag',
+                      source_updated_at + interval '1 hour', 'confirmed', 'someone.else@example.test',
+                      starts_at, ends_at, event_timezone, raw_payload, parsed_payload
+               FROM bronze.raw_calendar_events WHERE raw_calendar_event_id = :version"""
+        ),
+        {"version": version},
+    )
+
+    response = confirm_by_booking(signed_in, identity, version)
+
+    assert response.status_code == 422 and response.json()["error"]["code"] == "invalid_evidence"
+    state = db.execute(text("SELECT state FROM app.lead_inquiries WHERE inquiry_id = :id"), {"id": identity}).scalar()
+    assert state == "open"
+
+
+def test_a_form_version_followed_by_a_version_without_answers_is_still_evidence(db, signed_in):
+    # A later edit kept the invitee but carries no form answers (as the meetings API's evidence id allows): the
+    # event is still this person's, so the reviewed form version confirms, and the link rests on the newest version.
+    identity, version, event_id = booking_inquiry(db)
+    later = db.execute(
+        text(
+            """INSERT INTO bronze.raw_calendar_events
+               (source_account_id, source_calendar_id, source_event_id, source_etag, source_updated_at, event_status,
+                external_participant_id, starts_at, ends_at, event_timezone, raw_payload, parsed_payload)
+               SELECT source_account_id, source_calendar_id, source_event_id, 'edited-etag',
+                      source_updated_at + interval '1 hour', 'confirmed', external_participant_id,
+                      starts_at, ends_at, event_timezone, raw_payload, '{}'::jsonb
+               FROM bronze.raw_calendar_events WHERE raw_calendar_event_id = :version
+               RETURNING raw_calendar_event_id"""
+        ),
+        {"version": version},
+    ).scalar_one()
+
+    response = confirm_by_booking(signed_in, identity, version)
+
+    assert response.status_code == 200, response.text
+    basis = db.execute(
+        text("SELECT basis_raw_calendar_event_id FROM app.calendar_event_resolutions WHERE source_event_id = :e"),
+        {"e": event_id},
+    ).scalar_one()
+    assert basis == later
+
+
 def test_a_disputed_booking_blocks_the_confirmation_and_changes_nothing(db, signed_in):
     identity, version, event_id = booking_inquiry(db)
     db.execute(
