@@ -1,9 +1,9 @@
 # Lead follow-up signals contract — v1
 
 Status: scope **decided by the Product Owner on December 1, 2026**
-([SNX-73](https://jemarcobriz123-1788442076746.atlassian.net/browse/SNX-73), scope update); definitions below proposed
-with the implementation. **Thresholds are defaults awaiting SolTech's answers** and are settings, not code. This
-document defines behavior; the API and dashboard that show it are SNX-74 and SNX-75.
+([SNX-73](https://jemarcobriz123-1788442076746.atlassian.net/browse/SNX-73), scope update); the silver columns below
+are implemented in SNX-73 and published by every silver run. **Thresholds are defaults awaiting SolTech's answers**
+and are settings, not code. The API and dashboard that show these columns are SNX-74 and SNX-75.
 
 ## Why
 
@@ -73,7 +73,9 @@ before rule 5 because it is the longer wait.
 
 ## Thresholds
 
-dbt variables, overridable per run without a code change. Defaults are proposals until SolTech answers:
+dbt variables (`data-platform/dbt/dbt_project.yml`), overridable per environment without a code change through the
+`FOLLOW_UP_*` settings the silver build passes to dbt ([data-platform/README.md](../../data-platform/README.md#what-silver-holds)).
+Defaults are proposals until SolTech answers:
 
 | Variable | Default | Question for SolTech |
 |---|---|---|
