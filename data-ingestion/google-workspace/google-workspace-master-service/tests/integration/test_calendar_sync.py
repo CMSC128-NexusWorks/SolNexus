@@ -159,3 +159,10 @@ def test_the_summary_contains_no_addresses(db, account, calendar):
     summary = sync(calendar, db, account)
 
     assert all(isinstance(value, int) for key, value in summary.items() if key != "mode")
+
+
+def test_a_primary_calendar_titled_with_a_name_is_not_mistaken_for_another_account(db, account, calendar):
+    # Only an address can be compared; a display name (to confirm in the live check) must not fail every scan.
+    calendar.owner = "SolTech Sales"
+
+    assert sync(calendar, db, account)["inserted"] == 3

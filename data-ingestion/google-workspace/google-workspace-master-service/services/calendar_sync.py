@@ -167,8 +167,13 @@ def _parse(
 
 
 def _check_account(page: EventsPage, account: str, calendar_id: str) -> None:
-    """On the primary calendar, Google's summary is the owner's address; it must be the configured account."""
-    if calendar_id != PRIMARY_CALENDAR or not page.calendar_summary:
+    """On the primary calendar, Google's summary is normally the owner's address; it must be the configured account.
+
+    Only an address can be compared: if the summary is a display name instead (to confirm in the live check), the
+    check is skipped rather than failing every scan as a mismatch. The Gmail scan of the same token still checks
+    the account through the mailbox profile.
+    """
+    if calendar_id != PRIMARY_CALENDAR or not page.calendar_summary or "@" not in page.calendar_summary:
         return
     if canonical_address(page.calendar_summary) != account:
         raise CalendarAccountMismatch("the token file reaches a different calendar than GOOGLE_ACCOUNT_EMAIL")
