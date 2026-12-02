@@ -32,6 +32,8 @@ def environment(token_file, **overrides) -> dict[str, str]:
         "MASTER_API_TOKEN": SECRET_TOKEN,
         "GOOGLE_TOKEN_FILE": str(token_file),
         "GOOGLE_ACCOUNT_EMAIL": "Sales@SolTech.example.test",
+        # Required outside local/ci/dev (SNX-72), so a complete configuration always names it.
+        "GOOGLE_INTERNAL_DOMAINS": "soltech.example.test",
     }
     return {**base, **overrides}
 
@@ -182,3 +184,52 @@ def test_the_pool_must_leave_connections_for_api_requests_beyond_running_scans(t
 
     assert (settings is not None) is accepted
     assert accepted or variables(problems) == {"MASTER_DB_POOL_SIZE"}
+
+
+# --- calendar settings (SNX-72) ---
+
+
+def test_locally_the_internal_domain_defaults_to_the_accounts_and_the_calendar_to_primary(token_file):
+    settings, problems = collect_settings_or_problems(environment(token_file, GOOGLE_INTERNAL_DOMAINS=""))
+
+    assert problems == []
+    assert settings.google_internal_domains == frozenset({"soltech.example.test"})
+    assert (settings.google_calendar_id, settings.calendar_backfill_days) == ("primary", 90)
+
+
+def test_internal_domains_are_read_lowercase_and_may_be_several(token_file):
+    settings, _ = collect_settings_or_problems(
+        environment(token_file, GOOGLE_INTERNAL_DOMAINS="SolTech.example.test, @branch.soltech.example.test")
+    )
+
+    assert settings.google_internal_domains == frozenset({"soltech.example.test", "branch.soltech.example.test"})
+
+
+def test_production_requires_internal_domains_instead_of_guessing(token_file):
+    _, problems = collect_settings_or_problems(
+        environment(token_file, MASTER_ENVIRONMENT="production", GOOGLE_INTERNAL_DOMAINS="")
+    )
+
+    assert "GOOGLE_INTERNAL_DOMAINS" in variables(problems)
+
+
+@pytest.mark.parametrize("value", ["soltech", "sales@soltech.example.test", "soltech.example.test,,", "a b.test"])
+def test_entries_that_are_not_domains_are_refused(token_file, value):
+    _, problems = collect_settings_or_problems(environment(token_file, GOOGLE_INTERNAL_DOMAINS=value))
+
+    assert variables(problems) == {"GOOGLE_INTERNAL_DOMAINS"}
+
+
+@pytest.mark.parametrize("value", ["0", "4000", "ninety"])
+def test_the_calendar_backfill_must_be_a_sensible_number_of_days(token_file, value):
+    _, problems = collect_settings_or_problems(environment(token_file, GOOGLE_CALENDAR_BACKFILL_DAYS=value))
+
+    assert variables(problems) == {"GOOGLE_CALENDAR_BACKFILL_DAYS"}
+
+
+def test_a_shared_calendar_can_be_chosen(token_file):
+    settings, _ = collect_settings_or_problems(
+        environment(token_file, GOOGLE_CALENDAR_ID="bookings@group.calendar.google.com")
+    )
+
+    assert settings.google_calendar_id == "bookings@group.calendar.google.com"

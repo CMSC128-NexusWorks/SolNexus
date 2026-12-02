@@ -79,6 +79,13 @@ class MasterSettings:
     gmail_backfill_query: str | None = "newer_than:30d"
     # Scans that may run at the same time (one per source at most, by the database's own rule).
     max_concurrent_scans: int = 2
+    # SolTech's own email domains (GOOGLE_INTERNAL_DOMAINS): calendar attendees there are not external. Required
+    # outside local/ci/dev; there it defaults to the connected account's domain.
+    google_internal_domains: frozenset[str] = frozenset()
+    # Which calendar a calendar scan reads (GOOGLE_CALENDAR_ID): the connected account's own by default.
+    google_calendar_id: str = "primary"
+    # Days back that the first (and any recovery) full calendar sync reads (GOOGLE_CALENDAR_BACKFILL_DAYS).
+    calendar_backfill_days: int = 90
 
     @property
     def is_production_like(self) -> bool:
@@ -166,6 +173,10 @@ def collect_settings_or_problems(environ: Mapping[str, str]) -> tuple[MasterSett
                 "set GOOGLE_ACCOUNT_EMAIL to the Google account the token file was consented for.",
             )
         )
+    google_internal_domains = read_internal_domains(environ, google_account_email, production_like, problems)
+    google_calendar_id = environ.get("GOOGLE_CALENDAR_ID", "").strip() or "primary"
+    calendar_backfill_days = read_int_in_range(environ, "GOOGLE_CALENDAR_BACKFILL_DAYS", 90, 1, 3650, problems)
+
     # Empty strings (e.g. from Compose defaults) mean "not set", as the Airflow DAG treated them before.
     gmail_label_id = environ.get("GMAIL_LABEL_ID", "").strip() or None
     gmail_backfill_query = environ.get("GMAIL_BACKFILL_QUERY", "newer_than:30d").strip() or None
@@ -187,9 +198,36 @@ def collect_settings_or_problems(environ: Mapping[str, str]) -> tuple[MasterSett
             gmail_label_id=gmail_label_id,
             gmail_backfill_query=gmail_backfill_query,
             max_concurrent_scans=max_concurrent_scans,
+            google_internal_domains=google_internal_domains,
+            google_calendar_id=google_calendar_id,
+            calendar_backfill_days=calendar_backfill_days,
         ),
         [],
     )
+
+
+def read_internal_domains(
+    environ: Mapping[str, str], account_email: str, production_like: bool, problems: list[StartupProblem]
+) -> frozenset[str]:
+    """GOOGLE_INTERNAL_DOMAINS: comma-separated domains, lowercase. Decides who counts as external on a calendar.
+
+    Outside local/ci/dev it is required: guessing SolTech's domains in production could make staff look like
+    prospects (every internal meeting ingested) or prospects look like staff (bookings dropped). Locally it defaults
+    to the connected account's domain, which is right for the single-domain test accounts.
+    """
+    raw = environ.get("GOOGLE_INTERNAL_DOMAINS", "").strip()
+    fix = "set GOOGLE_INTERNAL_DOMAINS to SolTech's email domain(s), comma-separated, e.g. soltech.example.test."
+    if not raw:
+        if production_like:
+            problems.append(StartupProblem("GOOGLE_INTERNAL_DOMAINS", "missing", fix))
+            return frozenset()
+        return frozenset({account_email.rpartition("@")[2]}) if "@" in account_email else frozenset()
+    domains = [part.strip().lower().lstrip("@") for part in raw.split(",")]
+    bad = [d for d in domains if not d or "." not in d or "@" in d or " " in d]
+    if bad:
+        problems.append(StartupProblem("GOOGLE_INTERNAL_DOMAINS", f"{len(bad)} entr(y/ies) are not domain names", fix))
+        return frozenset()
+    return frozenset(domains)
 
 
 def problems_with_api_token(token: str, production_like: bool) -> list[StartupProblem]:
