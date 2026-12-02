@@ -17,7 +17,8 @@ from master_database import DatabaseUnavailable, MasterDatabase
 from services import scan_records
 from services.google_api import GoogleAuthError
 from services.scan_records import ActiveScanExists
-from services.scan_runner import GmailScanConfig, ScanRunner, ScanSourceNotImplemented
+from services.scan_runner import CalendarScanConfig, GmailScanConfig, ScanRunner, ScanSourceNotImplemented
+from tests.fake_calendar import FakeCalendar
 from tests.fake_gmail import FakeMailbox
 from tests.gmail_messages import inbound
 
@@ -122,8 +123,8 @@ def test_google_failures_are_recorded_with_their_error_code(database, db, mailbo
     runner.shutdown()
 
 
-def test_calendar_scans_are_not_available_yet(database, parties):
-    runner = make_runner(database, parties.mailbox, lambda _config: None)
+def test_a_master_without_a_calendar_configuration_refuses_calendar_scans(database, parties):
+    runner = make_runner(database, parties.mailbox, lambda _config: None)  # Gmail only: the API answers 501
 
     with pytest.raises(ScanSourceNotImplemented):
         runner.start_scan("google_calendar", requested_by="airflow:test-run")
@@ -244,7 +245,7 @@ def test_a_scan_whose_row_was_already_failed_is_not_run(database, db, mailbox, p
     scan = scan_records.create_scan(db, "gmail", parties.mailbox, "airflow:test-run")
     scan_records.mark_failed(db, scan.scan_id, "interrupted", "failed by someone else")
 
-    runner._run_gmail_scan(scan.scan_id)  # the background job, run inline
+    runner._run_scan(scan.scan_id, runner._gmail_work)  # the background job, run inline
 
     row = scan_row(db, scan.scan_id)
     assert calls == [] and mailbox.fetched == []  # never touched Google, never stored mail
@@ -263,4 +264,88 @@ def test_finished_scans_are_not_kept_in_memory(database, db, mailbox, parties):
         time.sleep(0.01)
 
     assert runner._futures == {}
+    runner.shutdown()
+
+
+# --- calendar scans (SNX-72) ---
+
+
+def calendar_runner(database, account: str, calendar: FakeCalendar, mailbox: FakeMailbox) -> ScanRunner:
+    """A runner configured for both sources, with in-memory Google behind each."""
+    config = CalendarScanConfig(
+        token_file=Path("/unused"),
+        token_uri="http://unused/token",
+        api_root="http://unused/calendar",
+        account=account,
+        calendar_id="primary",
+        internal_domains=frozenset({"soltech.example.test"}),
+        backfill_days=90,
+    )
+    gmail = GmailScanConfig(Path("/unused"), "http://unused/token", "http://unused/gmail", account, None, None)
+    return ScanRunner(
+        database,
+        gmail,
+        gmail_client_factory=lambda _config: mailbox,
+        calendar=config,
+        calendar_client_factory=lambda _config: calendar,
+    )
+
+
+def a_booking(account: str, event_id: str = "evt-demo") -> dict:
+    return {
+        "id": event_id,
+        "status": "confirmed",
+        "attendees": [{"email": account, "organizer": True}, {"email": f"owner-{event_id}@clinic.example.test"}],
+        "start": {"dateTime": "2026-12-10T10:00:00+08:00"},
+        "end": {"dateTime": "2026-12-10T10:30:00+08:00"},
+    }
+
+
+def test_a_calendar_scan_runs_in_the_background_and_records_its_counts(database, db, mailbox, parties):
+    calendar = FakeCalendar(owner=parties.mailbox)
+    calendar.put(a_booking(parties.mailbox))
+    runner = calendar_runner(database, parties.mailbox, calendar, mailbox)
+
+    scan = runner.start_scan("google_calendar", requested_by="airflow:ingest_calendar:run-1")
+    runner.wait_for_scan(scan.scan_id, timeout=30)
+
+    finished = scan_row(db, scan.scan_id)
+    assert (finished.source, finished.status, finished.mode) == ("google_calendar", "succeeded", "full")
+    assert finished.counts["inserted"] == 1 and finished.counts["inquiries_opened"] == 1
+    runner.shutdown()
+
+
+def test_a_gmail_and_a_calendar_scan_of_one_account_may_run_together(database, db, mailbox, parties):
+    release = threading.Event()
+
+    class SlowMailbox(FakeMailbox):
+        def get_profile(self):
+            release.wait(timeout=30)  # hold the Gmail scan in "running"
+            return super().get_profile()
+
+    calendar = FakeCalendar(owner=parties.mailbox)
+    runner = calendar_runner(database, parties.mailbox, calendar, SlowMailbox(parties.mailbox))
+    gmail_scan = runner.start_scan("gmail", requested_by="airflow:ingest_email:run-1")
+
+    calendar_scan = runner.start_scan("google_calendar", requested_by="airflow:ingest_calendar:run-1")
+    runner.wait_for_scan(calendar_scan.scan_id, timeout=30)
+    release.set()
+    runner.wait_for_scan(gmail_scan.scan_id, timeout=30)
+
+    assert scan_row(db, calendar_scan.scan_id).status == "succeeded"  # not refused: one active scan per *source*
+    assert scan_row(db, gmail_scan.scan_id).status == "succeeded"
+    runner.shutdown()
+
+
+def test_another_accounts_calendar_fails_the_scan_as_account_mismatch(database, db, mailbox, parties):
+    calendar = FakeCalendar(owner="someone.else@soltech.example.test")
+    calendar.put(a_booking(parties.mailbox))
+    runner = calendar_runner(database, parties.mailbox, calendar, mailbox)
+
+    scan = runner.start_scan("google_calendar", requested_by="airflow:ingest_calendar:run-1")
+    runner.wait_for_scan(scan.scan_id, timeout=30)
+
+    failed = scan_row(db, scan.scan_id)
+    assert (failed.status, failed.error_code) == ("failed", "account_mismatch")
+    assert "someone.else" not in failed.error_summary
     runner.shutdown()

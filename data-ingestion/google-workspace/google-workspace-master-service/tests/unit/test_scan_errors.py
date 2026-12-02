@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from psycopg2 import errors
 
+from services.calendar_sync import CalendarAccountMismatch
 from services.gmail_client import HistoryExpired
 from services.google_api import GoogleAuthError, GooglePolicyError, GoogleQuotaExhausted, GoogleRetriesExhausted
 from services.scan_runner import AccountMismatch, TokenFileUnusable, error_code_for, summarize_scan_error
@@ -18,6 +19,7 @@ from services.scan_runner import AccountMismatch, TokenFileUnusable, error_code_
         (GoogleQuotaExhausted("Gmail quota used up (403 dailyLimitExceeded)"), "quota_exhausted"),
         (GoogleRetriesExhausted("gave up after 5 retries (503 backendError)"), "retries_exhausted"),
         (AccountMismatch("wrong mailbox"), "account_mismatch"),
+        (CalendarAccountMismatch("wrong calendar"), "account_mismatch"),
         (TokenFileUnusable("the Google token file is unusable (FileNotFoundError)"), "auth_required"),
         # HistoryExpired never reaches here (the sync falls back to a full sync), but if it did it is unexpected.
         (HistoryExpired("expired"), "internal_error"),

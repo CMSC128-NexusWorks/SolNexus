@@ -119,7 +119,14 @@ def test_revoked_consent_fails_the_scan_as_needing_a_person(master_api, db, mock
     assert "secret" not in scan["error_summary"]  # summaries never carry credentials
 
 
-def test_calendar_scans_are_not_available_yet(master_api):
+def test_a_calendar_scan_started_over_http_ingests_the_bookings(master_api, db):
+    # SNX-72: calendar scans run like Gmail scans. The db fixture cleared the calendar cursor: a full sync.
     response = start_scan(master_api, requester(), source="google_calendar")
+    assert response.status_code == 201, response.text
 
-    assert response.status_code == 501 and response.json()["error"] == "NOT_IMPLEMENTED"
+    scan = poll_until_finished(master_api, response.json()["data"]["scan_id"])
+
+    assert (scan["source"], scan["status"], scan["mode"]) == ("google_calendar", "succeeded", "full")
+    # The seed's events with an external attendee; the internal stand-up and the personal block are skipped.
+    assert scan["counts"]["inserted"] + scan["counts"]["already_stored"] == 11
+    assert scan["counts"]["skipped_not_selected"] == 2

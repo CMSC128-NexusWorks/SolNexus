@@ -448,7 +448,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "This source cannot be scanned yet"
+            "description": "This source is not configured on this master"
           },
           "503": {
             "description": "The database is unavailable, or the start collided with a scan finishing; try again"

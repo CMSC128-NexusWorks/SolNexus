@@ -35,7 +35,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import scan_api
 from master_database import DatabaseUnavailable, MasterDatabase
 from master_settings import MasterSettings, load_master_settings_or_exit, problems_with_token_file
-from services.scan_runner import GmailScanConfig, ScanRunner
+from services.scan_runner import CalendarScanConfig, GmailScanConfig, ScanRunner
 
 log = logging.getLogger("google_workspace_master")
 
@@ -164,9 +164,10 @@ def build_master_app_from_environment() -> FastAPI:
     logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     # Environment and where Google calls go; never the database URL or the token (MasterSettings hides them).
     log.info(
-        "Google Workspace master starting (environment=%s, gmail=%s, token endpoint=%s)",
+        "Google Workspace master starting (environment=%s, gmail=%s, calendar=%s, token endpoint=%s)",
         settings.environment,
         settings.gmail_api_root,
+        settings.calendar_api_root,
         settings.token_uri,
     )
     database = MasterDatabase(settings.database_url, settings.database_pool_size)
@@ -181,5 +182,14 @@ def build_master_app_from_environment() -> FastAPI:
             backfill_query=settings.gmail_backfill_query,
         ),
         max_concurrent_scans=settings.max_concurrent_scans,
+        calendar=CalendarScanConfig(
+            token_file=settings.google_token_file,
+            token_uri=settings.token_uri,
+            api_root=settings.calendar_api_root,
+            account=settings.google_account_email,
+            calendar_id=settings.google_calendar_id,
+            internal_domains=settings.google_internal_domains,
+            backfill_days=settings.calendar_backfill_days,
+        ),
     )
     return build_master_app(settings, database, scans)

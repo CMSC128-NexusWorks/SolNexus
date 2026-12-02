@@ -93,7 +93,7 @@ def mock_token_uri(mock_url) -> str:
 
 @pytest.fixture
 def db():
-    """A connection to the throwaway ingest test database, with this mailbox's Gmail cursor cleared.
+    """A connection to the throwaway ingest test database, with this account's Gmail and Calendar cursors cleared.
 
     Bronze is append-only, so rows from earlier runs stay; the tests therefore assert on what a sync did
     (inserted + already stored) rather than on absolute row counts. The checkpoint row is not append-only, and
@@ -108,7 +108,8 @@ def db():
         pytest.fail(f"refusing to write test rows outside a '*{INGEST_TEST_DB_SUFFIX}' database")
     with conn.cursor() as cur:
         cur.execute(
-            "DELETE FROM app.ingestion_checkpoints WHERE source_channel = 'gmail' AND source_account_id = %s",
+            "DELETE FROM app.ingestion_checkpoints WHERE source_channel IN ('gmail', 'google_calendar') "
+            "AND source_account_id = %s",
             (MOCK_MAILBOX,),
         )
     conn.commit()

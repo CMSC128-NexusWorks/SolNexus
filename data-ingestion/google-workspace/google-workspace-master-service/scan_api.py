@@ -135,7 +135,7 @@ def envelope_error(status: int, code: str, message: str, **extra: Any) -> JSONRe
     responses={
         200: {"model": ScanEnvelope, "description": "This requester's own scan was already active; it is returned"},
         409: {"description": "Another requester's scan is active for this source (active_scan_id in the body)"},
-        501: {"description": "This source cannot be scanned yet"},
+        501: {"description": "This source is not configured on this master"},
         503: {"description": "The database is unavailable, or the start collided with a scan finishing; try again"},
     },
 )

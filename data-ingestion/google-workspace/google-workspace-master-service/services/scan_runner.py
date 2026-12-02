@@ -2,13 +2,18 @@
 
 Starting a scan is fast and synchronous: a queued row is inserted (or ActiveScanExists is raised) and the work is
 handed to a small thread pool, so the HTTP request that asked for it returns at once with a scan_id to poll.
-The background job then:
+The background job then, for either source:
 
 1. marks the scan running,
-2. checks the token file's account is the configured one (a wrong token file must not ingest another mailbox),
-3. runs the existing Gmail sync (fetch, parse, store to bronze, advance the checkpoint page by page),
+2. checks the token file's account is the configured one (a wrong token file must not ingest another mailbox or
+   calendar),
+3. runs that source's sync (Gmail: gmail_sync; Google Calendar: calendar_sync, SNX-72), which fetches, parses,
+   stores to bronze and advances the checkpoint page by page,
 4. marks it succeeded with the sync's counts, or failed with an error_code from a fixed vocabulary and a
    redacted summary.
+
+Both sources share that lifecycle (_run_scan); only step 3 and how step 2 is checked differ. A Gmail scan and a
+calendar scan of the same account may run at the same time: the database allows one active scan per source.
 
 Every failure is recorded, never raised into the void: a background thread has nobody to report to except the
 scan row that Airflow is polling.
@@ -29,6 +34,8 @@ from typing import Any, Protocol
 import psycopg2
 
 from services import scan_records
+from services.calendar_client import CalendarClient
+from services.calendar_sync import CalendarAccountMismatch, CalendarSyncSettings, sync_calendar
 from services.gmail_client import GmailClient
 from services.gmail_parsing import canonical_address
 from services.gmail_sync import SyncSettings, sync_mailbox
@@ -60,7 +67,7 @@ class TokenFileUnusable(Exception):
 
 
 class ScanSourceNotImplemented(Exception):
-    """A source the API knows about but cannot scan yet (Calendar, until SNX-72)."""
+    """A source the API knows about but this master is not configured to scan (the API answers 501)."""
 
 
 @dataclass(frozen=True)
@@ -73,6 +80,19 @@ class GmailScanConfig:
     account: str
     label_id: str | None
     backfill_query: str | None
+
+
+@dataclass(frozen=True)
+class CalendarScanConfig:
+    """Everything a calendar scan needs. Same token file and account as Gmail: one consent covers both."""
+
+    token_file: Path
+    token_uri: str
+    api_root: str
+    account: str
+    calendar_id: str
+    internal_domains: frozenset[str]
+    backfill_days: int | None
 
 
 class ConnectionSource(Protocol):
@@ -91,7 +111,7 @@ def error_code_for(exc: BaseException) -> ScanErrorCode:
         return "quota_exhausted"  # daily quota: clears with time
     if isinstance(exc, GoogleRetriesExhausted):
         return "retries_exhausted"  # a transient failure outlasted the backoff: retry later
-    if isinstance(exc, AccountMismatch):
+    if isinstance(exc, (AccountMismatch, CalendarAccountMismatch)):
         return "account_mismatch"  # wrong token file: a person must fix the configuration
     return "internal_error"
 
@@ -125,12 +145,19 @@ class ScanRunner:
         max_concurrent_scans: int = 2,
         gmail_client_factory: Callable[[GmailScanConfig], Any] | None = None,
         sync: Callable[..., dict[str, Any]] = sync_mailbox,
+        calendar: CalendarScanConfig | None = None,
+        calendar_client_factory: Callable[[CalendarScanConfig], Any] | None = None,
+        calendar_sync: Callable[..., dict[str, Any]] = sync_calendar,
     ) -> None:
         self._database = database
         self._gmail = gmail
-        # Injectable so tests can run real scans against an in-memory Gmail instead of Google.
+        # None: this master scans Gmail only, and calendar scan requests get 501.
+        self._calendar = calendar
+        # Injectable so tests can run real scans against an in-memory Gmail or calendar instead of Google.
         self._gmail_client_factory = gmail_client_factory or _gmail_client_from_config
+        self._calendar_client_factory = calendar_client_factory or _calendar_client_from_config
         self._sync = sync
+        self._calendar_sync = calendar_sync
         # Bounded: at most this many scans run at once; more requests queue in the pool, not in Postgres.
         self._executor = ThreadPoolExecutor(max_workers=max_concurrent_scans, thread_name_prefix="scan")
         # Scans this process is running or has queued, by scan_id. Finished ones are removed (see start_scan).
@@ -165,12 +192,16 @@ class ScanRunner:
 
     def start_scan(self, source: ScanSource, requested_by: str) -> ScanRecord:
         """Record a queued scan and start it in the background. Raises ActiveScanExists or ScanSourceNotImplemented."""
-        if source != "gmail":
-            raise ScanSourceNotImplemented(f"{source} scans are not available yet")
+        if source == "gmail":
+            work = self._gmail_work
+        elif source == "google_calendar" and self._calendar is not None:
+            work = self._calendar_work
+        else:
+            raise ScanSourceNotImplemented(f"{source} scans are not configured on this master")
         self._ensure_recovered()
         with self._database.connection() as conn:
             record = scan_records.create_scan(conn, source, self._gmail.account, requested_by)
-        future = self._executor.submit(self._run_gmail_scan, record.scan_id)
+        future = self._executor.submit(self._run_scan, record.scan_id, work)
         self._futures[record.scan_id] = future
         # Forget the scan once it finishes, so a master running for months does not keep every Future (and any
         # exception and traceback attached to it). Runs at once if the scan has already finished.
@@ -222,8 +253,8 @@ class ScanRunner:
         except Exception:  # noqa: BLE001 - shutdown must go on; startup recovery is the fallback
             log.exception("Could not mark %d unfinished scan(s) at shutdown; the next start will", len(unfinished))
 
-    def _run_gmail_scan(self, scan_id: str) -> None:
-        """The background job. Records success or failure on the scan row; never lets an exception escape."""
+    def _run_scan(self, scan_id: str, work: Callable[[Any, str], dict[str, Any]]) -> None:
+        """The background job, for either source. Records success or failure on the scan row; never raises."""
         try:
             with self._database.connection() as conn:
                 if not scan_records.mark_running(conn, scan_id):
@@ -231,17 +262,7 @@ class ScanRunner:
                     # Running anyway would ingest and advance the checkpoint behind a row that says otherwise.
                     log.warning("Scan %s is no longer queued; not running it", scan_id)
                     return
-                client = self._build_gmail_client()
-                reached = canonical_address(client.get_profile()["emailAddress"])
-                if reached != self._gmail.account:
-                    # Addresses stay out of the summary (it reaches the dashboard); the log names neither either.
-                    raise AccountMismatch("the token file reaches a different mailbox than GOOGLE_ACCOUNT_EMAIL")
-                summary = self._sync(
-                    client,
-                    conn,
-                    SyncSettings(label_id=self._gmail.label_id, backfill_query=self._gmail.backfill_query),
-                    job_run_id=f"scan:{scan_id}",
-                )
+                summary = work(conn, f"scan:{scan_id}")
                 counts = {key: value for key, value in summary.items() if key != "mode"}
                 recorded = scan_records.mark_succeeded(conn, scan_id, str(summary["mode"]), counts)
             if not recorded:
@@ -254,12 +275,35 @@ class ScanRunner:
         except Exception as exc:  # noqa: BLE001 - every failure must land on the scan row, see the module docstring
             self._record_failure(scan_id, exc)
 
-    def _build_gmail_client(self) -> Any:
-        """The Gmail client for this scan, read from the token file fresh each time (so a re-authorized file is used
-        without a restart). A file that was deleted, made unreadable or corrupted after startup fails the scan as
-        TokenFileUnusable instead of a retryable internal_error that would spend Airflow's retries first."""
+    def _gmail_work(self, conn: Any, job_run_id: str) -> dict[str, Any]:
+        """A Gmail scan: check the mailbox is the configured account, then sync it."""
+        client = self._build_client(self._gmail_client_factory, self._gmail)
+        reached = canonical_address(client.get_profile()["emailAddress"])
+        if reached != self._gmail.account:
+            # Addresses stay out of the summary (it reaches the dashboard); the log names neither either.
+            raise AccountMismatch("the token file reaches a different mailbox than GOOGLE_ACCOUNT_EMAIL")
+        settings = SyncSettings(label_id=self._gmail.label_id, backfill_query=self._gmail.backfill_query)
+        return self._sync(client, conn, settings, job_run_id=job_run_id)
+
+    def _calendar_work(self, conn: Any, job_run_id: str) -> dict[str, Any]:
+        """A calendar scan. The account check is the sync's (on its first page, before any write)."""
+        config = self._calendar
+        assert config is not None  # start_scan only hands out this work when a calendar is configured
+        client = self._build_client(self._calendar_client_factory, config)
+        settings = CalendarSyncSettings(
+            internal_domains=config.internal_domains,
+            calendar_id=config.calendar_id,
+            backfill_days=config.backfill_days,
+        )
+        return self._calendar_sync(client, conn, config.account, settings, job_run_id=job_run_id)
+
+    @staticmethod
+    def _build_client(factory: Callable[[Any], Any], config: Any) -> Any:
+        """The source's client for this scan, read from the token file fresh each time (so a re-authorized file is
+        used without a restart). A file that was deleted, made unreadable or corrupted after startup fails the scan
+        as TokenFileUnusable instead of a retryable internal_error that would spend Airflow's retries first."""
         try:
-            return self._gmail_client_factory(self._gmail)
+            return factory(config)
         except (OSError, ValueError) as exc:
             # OSError: missing or unreadable file. ValueError: not JSON, or google-auth found required fields missing.
             # Only the exception class is kept: the path and the file's contents stay out of the summary.
@@ -283,3 +327,8 @@ class ScanRunner:
 def _gmail_client_from_config(config: GmailScanConfig) -> GmailClient:
     """The production client: the token file plus Google's (or the mock's) two addresses."""
     return GmailClient.from_token_file(str(config.token_file), token_uri=config.token_uri, api_root=config.api_root)
+
+
+def _calendar_client_from_config(config: CalendarScanConfig) -> CalendarClient:
+    """The production calendar client: the same token file, Google's (or the mock's) Calendar and token addresses."""
+    return CalendarClient.from_token_file(str(config.token_file), token_uri=config.token_uri, api_root=config.api_root)

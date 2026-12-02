@@ -75,7 +75,7 @@ committed file matches. Every `/api/scans` route needs `Authorization: Bearer <M
 
 | Request | Answers |
 |---|---|
-| `POST /api/scans` `{"source": "gmail", "requested_by": "..."}` | **201** a new queued scan. **200** this requester's own scan, still active (a retry adopts it). **409** another requester's scan is active (`active_scan_id` in the body). **501** source not available yet (`google_calendar` until SNX-72). **503** database unavailable, or the start collided with a scan finishing at that moment (try again) |
+| `POST /api/scans` `{"source": "gmail", "requested_by": "..."}` | **201** a new queued scan. **200** this requester's own scan, still active (a retry adopts it). **409** another requester's scan is active (`active_scan_id` in the body). **501** source not configured on this master. **503** database unavailable, or the start collided with a scan finishing at that moment (try again) |
 | `GET /api/scans/{scan_id}` | **200** the scan. **404** unknown ID. Poll until `status` is `succeeded` or `failed` |
 | `GET /api/scans?source=gmail&limit=20` | Recent scans, newest first |
 
