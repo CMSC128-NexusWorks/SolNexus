@@ -89,9 +89,13 @@ Append-only tables reject `UPDATE`, `DELETE` and `TRUNCATE` with a trigger. Ever
 `silver.leads`: one row per confirmed clinic or open inquiry, unique on `(record_type, lead_id)`.
 
 - `record_type = 'clinic'` comes from `app.clinics`; `record_type = 'inquiry'` comes from `app.lead_inquiries` where `state = 'open'`, with `clinic_name` null and `clinic_name_state = 'unknown'`.
-- Operational fields come from `app` unchanged. `last_interaction_at` and `interaction_count` are derived from linked `silver.interactions`.
+- Operational fields come from `app` unchanged. `last_interaction_at` and `interaction_count` are derived from linked `silver.interactions`: for a clinic, its linked messages; for an open inquiry, the unlinked messages with its exact identity key (SNX-73).
+- Follow-up signals (`last_inbound_at`, `last_outbound_at`, `waiting_on`, `next_meeting_at`, `last_meeting_at`, `intent`, `suggested_action`, and the booking form's `proposed_*` fields for inquiries) are suggestions defined in [the lead follow-up contract](contracts/lead-follow-up-v1.md). They never write `app`.
 - Every silver row is a snapshot as of the last successful publication (`published_at` = `app.pipeline_status.last_succeeded_data_as_of` for `silver_publish`). That is the time the build started reading `bronze` and `app`, not the later swap time, so every change committed before `published_at` is in silver. Airflow builds silver into `silver_build` and swaps it in only after every model and dbt test passed (SNX-33), so a failed run keeps the previous tables and `published_at`. A mapping revocation or correction made after that run still counts toward the old clinic's `last_interaction_at` and `interaction_count` until the next run. Clinic history must apply the read-time link check in [the data/API contract](contracts/phase1-data-api-v1.md); whether the API also recomputes these two columns at read time, or shows them as of `published_at`, is open for SNX-30.
 - Clinics with no messages still appear. That includes clinics from the workbook import: they enter silver at the next publication, which runs hourly even when Gmail ingestion is failing.
-- Nothing outside the `silver` schema may depend on silver tables (views, foreign keys): the publish step drops the previous schema with `CASCADE`.
+
+`silver.meetings` (SNX-73): one row per calendar event at its latest version, unique on `meeting_id`, linked to a clinic or an open inquiry by the same two checks as messages ([calendar contract](contracts/google-calendar-v1.md#silver)).
+
+Nothing outside the `silver` schema may depend on silver tables (views, foreign keys): the publish step drops the previous schema with `CASCADE`.
 
 dbt tests on these models should check uniqueness of the keys above and relationships to their `app` and `bronze` sources.

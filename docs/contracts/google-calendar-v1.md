@@ -138,23 +138,27 @@ similar name from the workbook import), so a known clinic is linked rather than 
 ## Silver
 
 `silver.meetings`: one row per calendar event, built from its **latest version** (highest `source_updated_at`, then
-etag as a tie-break).
+latest `ingested_at`, then etag as a tie-break; a version without `source_updated_at` sorts first).
 
 | Column | Meaning |
 |---|---|
 | `meeting_id` | Stable surrogate of `(source_account_id, source_calendar_id, source_event_id)` |
-| `record_type`, `lead_id` | The linked clinic or open inquiry; null when unresolved |
-| `status` | `scheduled`, `tentative` or `cancelled` |
-| `starts_at`, `ends_at`, `event_timezone` | Latest scheduled time |
+| `source_account_id`, `source_calendar_id`, `source_event_id` | The event's source key, for lineage |
+| `record_type`, `lead_id` | The linked clinic, else the open inquiry with the same identity key; null when neither |
+| `status` | `scheduled` (Google's `confirmed`), `tentative` or `cancelled` |
+| `starts_at`, `ends_at`, `event_timezone` | Latest scheduled time: the latest version that carries a start time. Google's minimal cancellation carries none, so a cancelled meeting keeps the time it was cancelled from |
 | `booked_at` | First stored version's `source_updated_at` (when the booking appeared) |
 | `last_changed_at` | Latest version's `source_updated_at` |
-| `reschedule_count` | Number of versions whose start time differs from the previous version's |
-| `is_calendly` | Suggestion derived from Calendly markers in the payload; not evidence |
+| `reschedule_count` | Number of versions whose start time differs from the previous version's that carried one (a cancellation is not a reschedule) |
+| `is_calendly` | Suggestion derived from Calendly markers in the payload (`parsed_payload.calendly` present); not evidence |
 | `external_participant_id` | Latest version's external attendee |
 
 `silver.leads` gains `next_meeting_at` (earliest linked, non-cancelled meeting starting after `published_at`) and
 `last_meeting_at` (latest linked, non-cancelled meeting that has started). The same read-time link check as clinic
-history applies: a meeting is shown under a clinic only while its resolution and the active mapping agree.
+history applies: a meeting is shown under a clinic only while its resolution is `linked` **and** the active mapping for
+the latest version's identity key names the same clinic. A meeting not linked to a clinic belongs to the open inquiry
+with the same identity key, if any. These and the other follow-up signals (intent, who is waiting, suggested action,
+the booking form's proposed clinic details) are defined in the [lead follow-up contract](lead-follow-up-v1.md).
 
 ## API and dashboard
 

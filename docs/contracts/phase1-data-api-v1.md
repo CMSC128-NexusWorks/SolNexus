@@ -15,7 +15,8 @@ Status: **implementation proposal for SNX-20**. The staff-confirmed message iden
 | `app.message_resolutions` | Current clinic association for one raw message | `raw_message_id` | Resolution workflow | No; audit changes |
 | `app.calendar_event_resolutions` | Current clinic association for one calendar event, across its versions | `(source_account_id,source_calendar_id,source_event_id)` | Resolution workflow | No; audit changes |
 | `silver.interactions` | One normalized raw message | `raw_message_id` | dbt | Yes |
-| `silver.leads` | One confirmed clinic or open inquiry, including records with zero linked messages | `(record_type, lead_id)` | dbt | Yes |
+| `silver.leads` | One confirmed clinic or open inquiry, including records with zero linked messages, with follow-up signals ([lead follow-up contract](lead-follow-up-v1.md)) | `(record_type, lead_id)` | dbt | Yes |
+| `silver.meetings` | One calendar event at its latest version ([calendar contract](google-calendar-v1.md#silver)) | `meeting_id` | dbt | Yes |
 
 The application tables hold operational decisions. dbt reads them and the bronze messages; it never writes back to them. The authenticated API may read `app.clinics` for a just-created or corrected row before silver refresh, using the same field precedence as silver. A failed dbt run keeps the previous published silver snapshot and exposes its last successful publication time; it must not present an empty dashboard as fresh data.
 
