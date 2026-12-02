@@ -1,5 +1,9 @@
 """Prove OAuth and inspect one synthetic Gmail thread without exposing its contents.
 
+Since SNX-72 it also consents to read-only Calendar access, which calendar ingestion needs, and its --calendar-check
+mode is the calendar live check: it reads the connected account's real calendar and prints only redacted evidence
+(form-field labels, never their values) about what the master's calendar parser assumes.
+
 Run through the Compose gmail-spike service; see this directory's README.
 """
 
@@ -7,9 +11,11 @@ import argparse
 import base64
 import hashlib
 import hmac
+import json
 import os
+import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -20,8 +26,16 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
 
-# Message bodies are needed for this spike; metadata-only access cannot provide them.
-SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+# Message bodies are needed for this spike; metadata-only access cannot provide them. Calendar ingestion (SNX-72)
+# reads events with the same token, so one consent covers both. Read-only, both of them.
+SCOPES = [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/calendar.events.readonly",
+]
+# Calendly ends every description it writes with this line (the master's calendar_parsing relies on it too).
+CALENDLY_MARKER = "Powered by Calendly.com"
+# The form labels the master's calendar parser reads today (assumed until this check confirms them).
+EXPECTED_CALENDLY_LABELS = {"Invitee", "Invitee Email", "Clinic/Hospital Name", "Cellphone/Contact Number"}
 # Docker mounts only this ignored directory into the probe container. These paths
 # are environment-driven so the image never contains credentials or user tokens.
 SECRET_DIR = Path(os.environ.get("SNX_21_SECRET_DIR", "/run/snx-21-secrets"))
@@ -59,7 +73,7 @@ class OAuthCallbackHandler(BaseHTTPRequestHandler):
 
 def authorize_test_mailbox():
     """Wait for a matching local OAuth callback and exchange its code for tokens."""
-    flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_FILE), [SCOPE])
+    flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_FILE), SCOPES)
     flow.redirect_uri = f"http://localhost:{CALLBACK_PORT}/"
     auth_url, state = flow.authorization_url(access_type="offline", prompt="consent")
     server = HTTPServer(("0.0.0.0", CALLBACK_PORT), OAuthCallbackHandler)
@@ -83,10 +97,11 @@ def credentials(force_refresh=False):
     """Authorize the test mailbox and optionally prove the refresh-token exchange."""
     if not CLIENT_FILE.is_file():
         raise RuntimeError("OAuth client JSON is missing from the mounted secrets directory")
-    # A saved token avoids prompting the mailbox owner again on ordinary reruns.
+    # A saved token avoids prompting the mailbox owner again on ordinary reruns, unless it was consented for fewer
+    # scopes (a Gmail-only token from before SNX-72): then consent is asked again, once, for both.
     creds = (
-        Credentials.from_authorized_user_file(str(TOKEN_FILE), [SCOPE])
-        if TOKEN_FILE.is_file()
+        Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
+        if TOKEN_FILE.is_file() and _saved_scopes_cover(SCOPES)
         else None
     )
     if creds and creds.expired and creds.refresh_token:
@@ -108,6 +123,61 @@ def credentials(force_refresh=False):
     return creds
 
 
+def _saved_scopes_cover(scopes):
+    """Whether the saved token file was consented for every scope needed now (it records them as "scopes")."""
+    try:
+        saved = set(json.loads(TOKEN_FILE.read_text()).get("scopes") or [])
+    except (OSError, ValueError):
+        return False
+    return set(scopes) <= saved
+
+
+def calendar_check(creds):
+    """The calendar live check: what the master's calendar ingestion assumes, measured on the real calendar.
+
+    Prints only counts, booleans and Calendly form-field LABELS (the questions SolTech's form asks), never
+    titles, attendees, answers or addresses. Paste the output into the SNX-72 Jira ticket as evidence.
+    """
+    calendar = build("calendar", "v3", credentials=creds, cache_discovery=False)
+    gmail = build("gmail", "v1", credentials=creds, cache_discovery=False)
+    account = gmail.users().getProfile(userId="me").execute()["emailAddress"].lower()
+    # The same bounded full sync the master runs first: 90 days back, expanded occurrences, cancellations included.
+    time_min = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+    events, page_token, page = [], None, {}
+    while True:
+        page = calendar.events().list(
+            calendarId="primary", singleEvents=True, showDeleted=True, timeMin=time_min,
+            maxResults=250, pageToken=page_token,
+        ).execute()
+        events += page.get("items", [])
+        page_token = page.get("nextPageToken")
+        if not page_token:
+            break
+    summary = page.get("summary") or ""
+    bookings = [e for e in events if CALENDLY_MARKER in (e.get("description") or "")]
+    labels = set()
+    html = False
+    for event in bookings:
+        description = event["description"]
+        html = html or bool(re.search(r"<br|<p|<a ", description, re.IGNORECASE))
+        text = re.sub(r"<[^>]+>", "\n", re.sub(r"<br\s*/?>", "\n", description, flags=re.IGNORECASE))
+        for line in text.splitlines():
+            label, sep, _value = line.strip().partition(": ")
+            # A label is short question text; anything longer is likely a value, not printed.
+            if sep and 0 < len(label) <= 40:
+                labels.add(label)
+        if "Guests:" in text:
+            labels.add("Guests: (list)")
+    print("bounded_full_sync_returned_sync_token:", str(bool(page.get("nextSyncToken"))).lower())
+    print("primary_calendar_title_is_an_address:", str("@" in summary).lower())
+    print("primary_calendar_title_is_this_account:", str(summary.lower() == account).lower())
+    print("events_in_window:", len(events))
+    print("calendly_bookings:", len(bookings))
+    print("calendly_descriptions_are_html:", str(html).lower())
+    print("calendly_labels_seen:", sorted(labels))
+    print("expected_labels_missing:", sorted(EXPECTED_CALENDLY_LABELS - labels))
+
+
 def has_text(part):
     """Check nested MIME parts for nonempty plain text without displaying the body."""
     if part.get("mimeType") == "text/plain" and part.get("body", {}).get("data"):
@@ -125,9 +195,19 @@ def fingerprint(value):
 def main():
     """Read one matching thread and print only redacted evidence for the spike."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--query", required=True, help="Gmail search query for one synthetic thread")
+    parser.add_argument("--query", help="Gmail search query for one synthetic thread")
     parser.add_argument("--verify-refresh", action="store_true", help="Force a refresh-token exchange")
+    parser.add_argument(
+        "--calendar-check",
+        action="store_true",
+        help="Instead of reading a thread, run the calendar live check (SNX-72) and print redacted evidence",
+    )
     args = parser.parse_args()
+    if args.calendar_check:
+        calendar_check(credentials(args.verify_refresh))
+        return
+    if not args.query:
+        parser.error("--query is required unless --calendar-check is given")
 
     service = build("gmail", "v1", credentials=credentials(args.verify_refresh), cache_discovery=False)
     # Bound the search so an ambiguous query cannot silently select the wrong thread.

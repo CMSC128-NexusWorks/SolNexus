@@ -6,7 +6,7 @@ The [October 26 findings and GO evidence](../../docs/spikes/SNX-21-gmail-oauth-f
 
 ## Set up the test
 
-In the Google Cloud project containing the Desktop OAuth client, enable Gmail API. In Google Auth Platform, keep Audience set to External / Testing, add the SolTech test mailbox as a test user, and add `https://www.googleapis.com/auth/gmail.readonly` under Data Access. Use two controlled accounts to create a synthetic inbound/outbound/reply thread, then choose the thread's actual subject for the query below. Only the account granting API access needs to be a test user.
+In the Google Cloud project containing the Desktop OAuth client, enable the Gmail API and the Google Calendar API. In Google Auth Platform, keep Audience set to External / Testing, add the SolTech test mailbox as a test user, and add `https://www.googleapis.com/auth/gmail.readonly` and `https://www.googleapis.com/auth/calendar.events.readonly` under Data Access. Both are read-only; the master never writes to Gmail or Calendar. Use two controlled accounts to create a synthetic inbound/outbound/reply thread, then choose the thread's actual subject for the query below. Only the account granting API access needs to be a test user.
 
 1. Put the downloaded Desktop OAuth client JSON at `.secrets/gmail-oauth-client.json`. Keep `.secrets/` private and git-ignored. The test mailbox must be an OAuth test user and contain only synthetic conversations.
 2. Build the probe image: `docker compose --profile spike build gmail-spike`.
@@ -22,6 +22,34 @@ The command prints an authorization URL. Open it in a browser on the same comput
 The output reports only a hashed thread/message fingerprint, count, direction, UTC event time, and whether plain text is present. Rerun the same command to confirm stable fingerprints. `--verify-refresh` forces a token exchange on each run. Never paste the authorization URL, tokens, or raw mailbox content into Jira or Git.
 
 External / Testing authorizations for this Gmail scope expire after seven days, including the refresh token. See [Google's audience rules](https://support.google.com/cloud/answer/15549945?hl=en). The findings document distinguishes this test setup from production verification and Workspace administrator approval.
+
+**One consent, both scopes (SNX-72).** The probe asks for Gmail and Calendar read access together, and the master uses that one token for both. A token saved before SNX-72 covers Gmail only; the probe notices and asks for consent again, once. Until then, calendar scans fail as `permission_denied`.
+
+## Calendar live check (SNX-72)
+
+The master's calendar ingestion was built and tested against the mock Google server. Three of its assumptions can only be confirmed on the real account it will ingest:
+
+1. **Where and how Calendly writes SolTech's booking-form answers** into the Google event description (the master's parser reads the labels `Invitee`, `Invitee Email`, `Clinic/Hospital Name`, `Cellphone/Contact Number` and a `Guests:` list).
+2. **Whether a full sync bounded to the last 90 days still returns a sync token.** If not, every scan is a full sync: correct, but slower.
+3. **Whether the primary calendar's title is the account's address**, which the master uses to refuse a token for another account.
+
+Run it against **the account the master will ingest**: the calendar SolTech's Calendly writes bookings into (with SolTech's consent), or a team test account with its own Calendly event type that asks the same questions. Book at least one demo through that Calendly page first, with a synthetic invitee (`example.test`-style address you control), a placeholder number, and one guest.
+
+```bash
+docker compose --profile spike run --rm --service-ports gmail-spike --calendar-check
+```
+
+It prints counts, booleans and the form's field **labels** only, never titles, attendees, answers or addresses, so the output can go into Jira:
+
+| Output | Expected | If not |
+|---|---|---|
+| `calendly_bookings` | 1 or more | No event carried "Powered by Calendly.com": check that Calendly is connected to this calendar and adds event details |
+| `expected_labels_missing` | `[]` | Calendly's layout differs: update `CALENDLY_FIELDS` in the master's `services/calendar_parsing.py`, the mock's four booking descriptions and their tests to the labels seen |
+| `calendly_descriptions_are_html` | either | The parser handles both; record which |
+| `bounded_full_sync_returned_sync_token` | `true` | Every calendar scan stays a full sync (`full_sync_without_token` in its counts); consider an unbounded first sync (`GOOGLE_CALENDAR_BACKFILL_DAYS` cannot express it yet) |
+| `primary_calendar_title_is_this_account` | `true` | The master skips its calendar account check when the title is not an address; the Gmail scan of the same token still checks the account |
+
+Record the output as a comment on SNX-72, and update the calendar contract's open decisions with the answers.
 
 ## Expected result and troubleshooting
 
