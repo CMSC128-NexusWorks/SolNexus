@@ -51,6 +51,27 @@ It prints counts, booleans and the form's field **labels** only, never titles, a
 
 Record the output as a comment on SNX-72, and update the calendar contract's open decisions with the answers.
 
+## Gmail category live check (SNX-77)
+
+Gmail selection's rule 6 skips mail Gmail filed under Promotions, Social, Updates or Forums. Whether Google Workspace
+applies those `CATEGORY_*` labels when the inbox's category tabs are turned off can only be seen on the real account.
+Run it with the inbox's tabs set as they will be in production:
+
+```bash
+docker compose --profile spike run --rm --service-ports gmail-spike --category-check
+```
+
+It prints counts only: each category label's mailbox-wide total, and how many of the latest 100 inbox messages
+(read with `format=minimal`: labels, no headers or bodies) carry each one.
+
+| Output | Meaning |
+|---|---|
+| `categories_applied: true` | Rule 6 matches on this account: nothing to change |
+| `categories_applied: false` with tabs off | Gmail does not categorize here, so rule 6 never matches. Selection is still correct (rules 5 and 7 catch most of that mail, rule 8 includes the rest), only less strict. Record it; whether to add rules is a new rules version |
+
+Record the output, with whether the tabs were on or off, as a comment on SNX-77, and update the selection contract's
+open items with the answer.
+
 ## Expected result and troubleshooting
 
 Success requires `refresh_succeeded: true`, three messages in the synthetic sample, inbound/outbound/inbound directions, and `text_present=true` for each. Repeating the query should preserve thread/message fingerprints and source timestamps unless you change the conversation. A successful repeat read does not prove database deduplication.

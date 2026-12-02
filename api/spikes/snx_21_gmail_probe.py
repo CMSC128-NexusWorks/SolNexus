@@ -4,6 +4,9 @@ Since SNX-72 it also consents to read-only Calendar access, which calendar inges
 mode is the calendar live check: it reads the connected account's real calendar and prints only redacted evidence
 (form-field labels, never their values) about what the master's calendar parser assumes.
 
+Since SNX-77 its --category-check mode is the Gmail selection live check: whether Gmail applies its CATEGORY_* labels
+on this account (rule 6 of the selection contract depends on it). It prints counts only.
+
 Run through the Compose gmail-spike service; see this directory's README.
 """
 
@@ -35,6 +38,10 @@ SCOPES = [
 # Calendly ends every description it writes with this line (the master's calendar_parsing relies on it too).
 CALENDLY_MARKER = "Powered by Calendly.com"
 # The form labels the master's calendar parser reads today (assumed until this check confirms them).
+# Gmail's category labels, which selection rule 6 (gmail_category) skips on (docs/contracts/gmail-selection-v1.md).
+CATEGORY_LABELS = ("CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS")
+# How many recent inbox messages the category check samples: enough to see the labels, few enough for the quota.
+CATEGORY_SAMPLE_SIZE = 100
 EXPECTED_CALENDLY_LABELS = {"Invitee", "Invitee Email", "Clinic/Hospital Name", "Cellphone/Contact Number"}
 # Docker mounts only this ignored directory into the probe container. These paths
 # are environment-driven so the image never contains credentials or user tokens.
@@ -178,6 +185,36 @@ def calendar_check(creds):
     print("expected_labels_missing:", sorted(EXPECTED_CALENDLY_LABELS - labels))
 
 
+def category_check(creds):
+    """The Gmail selection live check (SNX-77): are CATEGORY_* labels applied on this account?
+
+    Prints counts only: the mailbox-wide total per category label, and how many of the latest inbox messages
+    (format=minimal, so labels and IDs only, never headers or bodies) carry each one. Run it with the inbox's
+    category tabs as they will be in production, and paste the output into the SNX-77 Jira ticket as evidence.
+    """
+    gmail = build("gmail", "v1", credentials=creds, cache_discovery=False)
+    for label in ("INBOX", *CATEGORY_LABELS):
+        # users.labels.get reports a system label's message total without listing any message.
+        total = gmail.users().labels().get(userId="me", id=label).execute().get("messagesTotal", 0)
+        print(f"mailbox_total_{label.lower()}:", total)
+    listed = gmail.users().messages().list(userId="me", labelIds=["INBOX"], maxResults=CATEGORY_SAMPLE_SIZE).execute()
+    sample = [m["id"] for m in listed.get("messages", [])]
+    counts = dict.fromkeys(CATEGORY_LABELS, 0)
+    uncategorized = 0
+    for message_id in sample:
+        labels = set(gmail.users().messages().get(userId="me", id=message_id, format="minimal").execute()
+                     .get("labelIds", []))
+        found = labels.intersection(CATEGORY_LABELS)
+        uncategorized += not found
+        for label in found:
+            counts[label] += 1
+    print("recent_inbox_sampled:", len(sample))
+    for label, count in counts.items():
+        print(f"recent_with_{label.lower()}:", count)
+    print("recent_without_any_category:", uncategorized)
+    print("categories_applied:", str(any(counts.values())).lower())
+
+
 def has_text(part):
     """Check nested MIME parts for nonempty plain text without displaying the body."""
     if part.get("mimeType") == "text/plain" and part.get("body", {}).get("data"):
@@ -202,12 +239,20 @@ def main():
         action="store_true",
         help="Instead of reading a thread, run the calendar live check (SNX-72) and print redacted evidence",
     )
+    parser.add_argument(
+        "--category-check",
+        action="store_true",
+        help="Instead of reading a thread, run the Gmail category live check (SNX-77) and print counts only",
+    )
     args = parser.parse_args()
     if args.calendar_check:
         calendar_check(credentials(args.verify_refresh))
         return
+    if args.category_check:
+        category_check(credentials(args.verify_refresh))
+        return
     if not args.query:
-        parser.error("--query is required unless --calendar-check is given")
+        parser.error("--query is required unless --calendar-check or --category-check is given")
 
     service = build("gmail", "v1", credentials=credentials(args.verify_refresh), cache_discovery=False)
     # Bound the search so an ambiguous query cannot silently select the wrong thread.
