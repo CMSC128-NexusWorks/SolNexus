@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from app.core.config import settings
 from sqlalchemy import text
 from app.errors import ApiError
+from app.imports.candidates import CandidateKeys, find_candidates
 from .pagination import decode_cursor, encode_cursor
 
 # Never trust a published association after a mapping was revoked or corrected.
@@ -384,3 +385,60 @@ def meetings(conn, lead_id, limit=50, cursor=None):
     return dict(
         lead_id=lead_id, clinic_id=lead["clinic_id"], items=rows, next_cursor=token, **metadata(conn)
     )
+
+
+CLINIC_MATCH_LIMIT = 20
+
+
+def clinic_matches(conn, inquiry_id):
+    """Existing clinics an open inquiry may be, for staff to link rather than duplicate (FR-20, SNX-74).
+
+    Compared by the import's candidates-v1 keys (app.imports.candidates), so a match is explained the same way in
+    both places: the clinic's email equals the inquiry's invitee address (shared_email); its name equals the
+    booking form's proposed name exactly or without generic words (exact_name, similar_name); its number shares
+    the proposed number's last 10 digits (shared_phone). The proposal comes from silver.leads, as on the inquiry's
+    row. Suggestions only: nothing is linked or merged here. Clinics are compared in Python with the importer's
+    normalisation; SolTech has thousands of clinics at most, which one request reads in milliseconds.
+    """
+    inquiry = (
+        conn.execute(
+            text("""SELECT i.inquiry_id, i.external_participant_id, s.proposed_clinic_name, s.proposed_contact_number
+      FROM app.lead_inquiries i
+      LEFT JOIN silver.leads s ON s.lead_id = i.inquiry_id AND s.record_type = 'inquiry'
+      WHERE i.inquiry_id = :id AND i.state = 'open'"""),
+            {"id": inquiry_id},
+        )
+        .mappings()
+        .first()
+    )
+    if not inquiry:
+        raise ApiError(404, "not_found", "Lead not found")
+    keys = CandidateKeys.from_fields(
+        {
+            "clinic_name": inquiry["proposed_clinic_name"],
+            "email": inquiry["external_participant_id"],
+            "contact_number": inquiry["proposed_contact_number"],
+        }
+    )
+    clinics = {
+        row["clinic_id"]: row
+        for row in conn.execute(
+            text("SELECT clinic_id, clinic_name, email, contact_number, version FROM app.clinics")
+        ).mappings()
+    }
+    found = find_candidates(
+        [("inquiry", keys)], [(clinic_id, CandidateKeys.from_fields(row)) for clinic_id, row in clinics.items()]
+    ).get("inquiry", {})
+    items = [
+        dict(
+            clinic_id=clinic_id,
+            clinic_name=clinics[clinic_id]["clinic_name"],
+            version=clinics[clinic_id]["version"],
+            basis=basis,
+        )
+        for (kind, clinic_id), basis in found.items()
+        if kind == "clinic"
+    ]
+    # Most evidence first, then by name, so the likeliest clinic heads the list and the order is stable.
+    items.sort(key=lambda item: (-len(item["basis"]), item["clinic_name"].casefold(), str(item["clinic_id"])))
+    return dict(items=items[:CLINIC_MATCH_LIMIT])

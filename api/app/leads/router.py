@@ -95,6 +95,12 @@ def inquiry_edit(lead_id: UUID, body: RowEdit, conn: Db, user: CurrentStaff):
     return writes.edit(conn, "inquiry", lead_id, body, user.user_id)
 
 
+@router.get("/inquiries/{lead_id}/clinic-matches")
+def clinic_matches(lead_id: UUID, conn: Db):
+    """SNX-74: existing clinics this open inquiry may be, by email, proposed name or proposed number."""
+    return repo.clinic_matches(conn, lead_id)
+
+
 @router.post("/inquiries/{lead_id}/confirm-clinic")
 def confirm(lead_id: UUID, body: Confirmation, conn: Db, user: CurrentStaff):
     return writes.confirm(conn, lead_id, body, user.user_id)
