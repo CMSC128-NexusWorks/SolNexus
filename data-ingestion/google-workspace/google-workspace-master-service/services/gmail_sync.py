@@ -13,6 +13,10 @@ first, so a resync costs one cheap query per page instead of a full download per
 Gmail's RFC 822 bytes never change, so skipping the re-download loses no evidence; the replay
 discrepancy check still applies to every message that is fetched.
 
+Rule 1 (known thread) needs a thread's first message decided before its replies. Gmail lists messages newest
+first, so a full sync lists every page before deciding anything and then works oldest first; history.list is
+already oldest first. Threads included earlier in the run count as known, across pages too.
+
 The checkpoint is written in the same transaction as the LAST page of a run. If a run dies midway,
 the pages it committed stay (bronze dedupes them next time) and the next run restarts from the old
 cursor, so no page is ever skipped.
@@ -115,13 +119,21 @@ def _run(
 
 
 def _full_pages(client: GmailClient, start_history_id: str, settings: SyncSettings) -> PageSource:
-    """messages.list pages; the cursor saved at the end is the historyId read before listing began."""
+    """messages.list pages, oldest first; the cursor saved at the end is the historyId read before listing began.
+
+    Gmail lists newest first, so every page is listed (IDs only, cheap) before the first is processed, then the
+    pages are replayed in reverse with their order reversed: a thread's first message is decided before its
+    replies (see the module docstring). A failure while listing stores nothing; the next run lists again.
+    """
+    listed: list[list[str]] = []
     page_token = None
     while True:
         ids, page_token = client.list_message_ids(settings.backfill_query, settings.label_id, page_token)
-        yield ids, page_token is None, start_history_id
+        listed.append(ids)
         if page_token is None:
-            return
+            break
+    for position, ids in enumerate(reversed(listed), start=1):
+        yield list(reversed(ids)), position == len(listed), start_history_id
 
 
 def _history_pages(client: GmailClient, start_history_id: str, settings: SyncSettings) -> PageSource:

@@ -16,8 +16,9 @@ from services.google_api import GoogleRetriesExhausted
 class FakeMailbox:
     """Implements the GmailClient methods sync_mailbox uses, over an in-memory mailbox.
 
-    page_size makes multi-page listings; fail_on_list_call injects a failure on that call number;
-    history_expired simulates Gmail having dropped the stored cursor.
+    page_size makes multi-page listings; fail_on_list_call injects a failure on that call number; fail_on_fetch
+    injects one on downloading that message; history_expired simulates Gmail having dropped the stored cursor.
+    messages.list returns newest first and history.list oldest first, as Gmail does.
     """
 
     def __init__(self, address: str, page_size: int = 2):
@@ -27,6 +28,7 @@ class FakeMailbox:
         self.history_id = 100
         self.added_since: dict[int, list[str]] = {}  # history_id at add time -> ids
         self.fail_on_list_call: int | None = None
+        self.fail_on_fetch: str | None = None
         self.history_expired = False
         self.list_calls = 0
         self.fetched: list[str] = []  # raw downloads
@@ -43,7 +45,7 @@ class FakeMailbox:
 
     def list_message_ids(self, query, label_id, page_token):
         self.queries.append(("list", query, label_id))
-        return self._page(list(self.messages), page_token)
+        return self._page(list(reversed(self.messages)), page_token)
 
     def list_history(self, start_history_id, label_id, page_token):
         if self.history_expired:
@@ -54,6 +56,8 @@ class FakeMailbox:
         return page, next_token, str(self.history_id)
 
     def get_raw_message(self, message_id):
+        if message_id == self.fail_on_fetch:
+            raise GoogleRetriesExhausted("injected failure")
         self.fetched.append(message_id)
         return self.messages.get(message_id)
 

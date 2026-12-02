@@ -1,4 +1,7 @@
-"""Postgres-backed tests for the sync loop, using an in-memory fake Gmail mailbox."""
+"""Postgres-backed tests for the sync loop, using an in-memory fake Gmail mailbox.
+
+The fake lists messages newest first, as Gmail does.
+"""
 
 from __future__ import annotations
 
@@ -66,21 +69,32 @@ def test_rerun_with_nothing_new_changes_nothing(db, parties, mailbox):
 
 
 def test_failure_mid_run_keeps_committed_pages_and_old_checkpoint(db, parties, mailbox):
-    mailbox.fail_on_list_call = 2  # first page stored, then listing page 2 fails
+    # Oldest first: page one is [m1], page two [m2, m3]; downloading m3 fails after page one committed.
+    mailbox.fail_on_fetch = "m3"
 
     with pytest.raises(GoogleRetriesExhausted):
         sync_mailbox(mailbox, db, SyncSettings(), RUN)
 
-    assert stored_ids(db, parties.mailbox) == ["m1", "m2"]
+    assert stored_ids(db, parties.mailbox) == ["m1"]
     assert load_checkpoint(db, "gmail", parties.mailbox) is None  # the uncommitted page is not skipped
 
-    mailbox.fail_on_list_call = None
+    mailbox.fail_on_fetch = None
     summary = sync_mailbox(mailbox, db, SyncSettings(), RUN)
 
     assert stored_ids(db, parties.mailbox) == ["m1", "m2", "m3"]
-    assert (summary["inserted"], summary["already_stored"]) == (1, 2)
-    assert mailbox.fetched[-1:] == ["m3"]  # the two committed messages were not downloaded again
+    assert (summary["inserted"], summary["already_stored"]) == (2, 1)
+    assert mailbox.fetched[-2:] == ["m2", "m3"]  # the committed message was not downloaded again
     assert load_checkpoint(db, "gmail", parties.mailbox) == "103"
+
+
+def test_a_full_sync_lists_every_page_before_storing_anything(db, parties, mailbox):
+    # The price of deciding oldest first: a listing failure stores nothing, and the next run lists again.
+    mailbox.fail_on_list_call = 2
+
+    with pytest.raises(GoogleRetriesExhausted):
+        sync_mailbox(mailbox, db, SyncSettings(), RUN)
+
+    assert stored_ids(db, parties.mailbox) == [] and mailbox.fetched == []
 
 
 def test_expired_cursor_falls_back_to_full_resync_without_duplicates(db, parties, mailbox):
