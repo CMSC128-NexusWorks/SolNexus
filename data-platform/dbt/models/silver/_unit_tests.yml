@@ -115,3 +115,76 @@ unit_tests:
         - {record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000c2', clinic_name: Harbor Clinic, clinic_name_state: confirmed, interaction_count: 1, last_interaction_at: '2026-10-20 00:00:00+00'}
         - {record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000c3', clinic_name: Quiet Clinic,  clinic_name_state: confirmed, interaction_count: 0, last_interaction_at: null}
         - {record_type: inquiry, lead_id: '70000000-0000-4000-8000-0000000000d1', clinic_name: null,          clinic_name_state: unknown,   interaction_count: 0, last_interaction_at: null}
+
+  # --- silver.meetings (SNX-73): the ticket's acceptance criterion, created / rescheduled / cancelled versions ---
+
+  - name: meetings_fold_versions_into_one_row_per_event
+    description: >
+      Created, rescheduled and cancelled versions give one cancelled meeting that keeps its rescheduled time and
+      invitee (Google's minimal cancellation has neither), counts one reschedule, and stays under its clinic. An
+      edit that keeps the time is not a reschedule; Google's 'tentative' passes through. Two versions with the same
+      Google time are ordered by ingestion. A stale clinic link (mapping revoked) shows under no lead, and so does
+      the same event ID in another account; an unknown invitee's booking shows under their open inquiry.
+    model: meetings
+    given:
+      - input: ref('stg_bronze__raw_calendar_events')
+        format: sql
+        rows: |
+          select v.id::uuid as raw_calendar_event_id, v.account::text as source_account_id,
+                 'primary'::text as source_calendar_id, v.event::text as source_event_id, v.etag::text as source_etag,
+                 v.updated::timestamptz as source_updated_at, v.status::text as event_status,
+                 v.invitee::text as external_participant_id, v.starts::timestamptz as starts_at,
+                 (v.starts::timestamptz + interval '30 minutes') as ends_at,
+                 case when v.starts is not null then 'Asia/Manila' end::text as event_timezone,
+                 v.ingested::timestamptz as ingested_at, v.calendly::boolean as is_calendly,
+                 null::text as form_clinic_name, null::text as form_invitee_name, null::text as form_contact_number
+          from (values
+              -- evt-life: booked, moved a day later, then cancelled (Google's minimal form: no invitee, no time)
+              ('50000000-0000-4000-8000-000000000001', 'test-mailbox', 'evt-life', 'e1', '2026-12-01 01:00+00', 'confirmed', 'a@example.test', '2026-12-15 02:00+00', '2026-12-01 01:05+00', true),
+              ('50000000-0000-4000-8000-000000000002', 'test-mailbox', 'evt-life', 'e2', '2026-12-02 01:00+00', 'confirmed', 'a@example.test', '2026-12-16 07:00+00', '2026-12-02 01:05+00', true),
+              ('50000000-0000-4000-8000-000000000003', 'test-mailbox', 'evt-life', 'e3', '2026-12-03 01:00+00', 'cancelled', null,             null,                  '2026-12-03 01:05+00', false),
+              -- evt-edit: the description changed, the time did not; the latest version is tentative
+              ('50000000-0000-4000-8000-000000000004', 'test-mailbox', 'evt-edit', 'e4', '2026-12-01 03:00+00', 'confirmed', 'b@example.test', '2026-12-20 02:00+00', '2026-12-01 03:05+00', true),
+              ('50000000-0000-4000-8000-000000000005', 'test-mailbox', 'evt-edit', 'e5', '2026-12-02 03:00+00', 'tentative', 'b@example.test', '2026-12-20 02:00+00', '2026-12-02 03:05+00', true),
+              -- evt-tie: same Google time twice; the later ingestion is the latest version
+              ('50000000-0000-4000-8000-000000000006', 'test-mailbox', 'evt-tie', 'e6', '2026-12-01 05:00+00', 'confirmed', 'c@example.test', '2026-12-21 01:00+00', '2026-12-01 05:05+00', false),
+              ('50000000-0000-4000-8000-000000000007', 'test-mailbox', 'evt-tie', 'e7', '2026-12-01 05:00+00', 'confirmed', 'c@example.test', '2026-12-21 03:00+00', '2026-12-01 05:10+00', false),
+              -- the same event ID on another account is another meeting
+              ('50000000-0000-4000-8000-000000000008', 'other-mailbox', 'evt-life', 'e8', '2026-12-01 01:00+00', 'confirmed', 'a@example.test', '2026-12-15 02:00+00', '2026-12-01 01:05+00', true)
+          ) as v(id, account, event, etag, updated, status, invitee, starts, ingested, calendly)
+      - input: ref('stg_app__calendar_event_resolutions')
+        format: sql
+        rows: |
+          select r.account::text as source_account_id, 'primary'::text as source_calendar_id,
+                 r.event::text as source_event_id, r.status::text as resolution_status, r.clinic_id::uuid,
+                 r.reason::text as review_reason
+          from (values
+              ('test-mailbox',  'evt-life', 'linked',       '10000000-0000-4000-8000-0000000000c1', null),
+              ('test-mailbox',  'evt-edit', 'needs_review', null,                                   'no_match'),
+              ('test-mailbox',  'evt-tie',  'linked',       '10000000-0000-4000-8000-0000000000c1', null),
+              ('other-mailbox', 'evt-life', 'linked',       '10000000-0000-4000-8000-0000000000c1', null)
+          ) as r(account, event, status, clinic_id, reason)
+      - input: ref('stg_app__clinic_source_identities')
+        format: sql
+        rows: |
+          select x.mapping_id::uuid, 'gmail'::text as source_channel, 'test-mailbox'::text as source_account_id,
+                 x.participant::text as external_participant_id, x.clinic_id::uuid, x.active::boolean as is_active
+          from (values
+              ('40000000-0000-4000-8000-0000000000b1', 'a@example.test', '10000000-0000-4000-8000-0000000000c1', true),
+              -- c: staff revoked the mapping; the event's resolution still says linked
+              ('40000000-0000-4000-8000-0000000000b2', 'c@example.test', '10000000-0000-4000-8000-0000000000c1', false)
+          ) as x(mapping_id, participant, clinic_id, active)
+      - input: ref('stg_app__lead_inquiries')
+        format: sql
+        rows: |
+          select '70000000-0000-4000-8000-0000000000d1'::uuid as inquiry_id, 'gmail'::text as source_channel,
+                 'test-mailbox'::text as source_account_id, 'b@example.test'::text as external_participant_id,
+                 'unknown'::text as clinic_name_state, null::text as contact_person, null::text as contact_number,
+                 'b@example.test'::text as email, null::text as status_code, null::date as next_action_date,
+                 null::text as next_step, null::text as calling_notes, 'open'::text as state, 1 as version
+    expect:
+      rows:
+        - {source_account_id: test-mailbox,  source_event_id: evt-life, status: cancelled, starts_at: '2026-12-16 07:00:00+00', reschedule_count: 1, booked_at: '2026-12-01 01:00:00+00', last_changed_at: '2026-12-03 01:00:00+00', is_calendly: true,  external_participant_id: a@example.test, record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000c1', latest_raw_calendar_event_id: '50000000-0000-4000-8000-000000000003'}
+        - {source_account_id: test-mailbox,  source_event_id: evt-edit, status: tentative, starts_at: '2026-12-20 02:00:00+00', reschedule_count: 0, booked_at: '2026-12-01 03:00:00+00', last_changed_at: '2026-12-02 03:00:00+00', is_calendly: true,  external_participant_id: b@example.test, record_type: inquiry, lead_id: '70000000-0000-4000-8000-0000000000d1', latest_raw_calendar_event_id: '50000000-0000-4000-8000-000000000005'}
+        - {source_account_id: test-mailbox,  source_event_id: evt-tie,  status: scheduled, starts_at: '2026-12-21 03:00:00+00', reschedule_count: 1, booked_at: '2026-12-01 05:00:00+00', last_changed_at: '2026-12-01 05:00:00+00', is_calendly: false, external_participant_id: c@example.test, record_type: null,    lead_id: null,                                   latest_raw_calendar_event_id: '50000000-0000-4000-8000-000000000007'}
+        - {source_account_id: other-mailbox, source_event_id: evt-life, status: scheduled, starts_at: '2026-12-15 02:00:00+00', reschedule_count: 0, booked_at: '2026-12-01 01:00:00+00', last_changed_at: '2026-12-01 01:00:00+00', is_calendly: true,  external_participant_id: a@example.test, record_type: null,    lead_id: null,                                   latest_raw_calendar_event_id: '50000000-0000-4000-8000-000000000008'}

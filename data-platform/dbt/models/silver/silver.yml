@@ -108,3 +108,53 @@ models:
         description: Number of linked interactions; 0 for inquiries and clinics without messages.
         tests:
           - not_null
+
+  - name: meetings
+    description: >
+      One row per calendar event at its latest version (SNX-73, calendar contract "Silver"). Linked to a clinic only
+      when the event's resolution is 'linked' and the active mapping for its identity key names the same clinic;
+      otherwise to the open inquiry with that identity key; otherwise to no lead.
+    columns:
+      - name: meeting_id
+        description: md5 of (source_account_id, source_calendar_id, source_event_id) as a uuid; stable across rebuilds.
+        tests:
+          - unique
+          - not_null
+      - name: record_type
+        description: "'clinic', 'inquiry', or null when the event belongs to no lead."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['clinic', 'inquiry']
+      - name: lead_id
+        description: The clinic_id or inquiry_id, depending on record_type (checked by assert_meetings_link_existing_leads).
+      - name: status
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['scheduled', 'tentative', 'cancelled']
+      - name: starts_at
+        description: Latest scheduled start; a cancelled meeting keeps the time it was cancelled from.
+      - name: booked_at
+        description: The first version's Google "updated" time, when the booking appeared.
+      - name: last_changed_at
+        description: The latest version's Google "updated" time.
+      - name: reschedule_count
+        description: Timed versions whose start differs from the previous timed version's.
+        tests:
+          - not_null
+      - name: is_calendly
+        description: Any version was recognised as a Calendly booking. A suggestion, not evidence.
+        tests:
+          - not_null
+      - name: external_participant_id
+        description: The invitee named by the latest version that names one (a cancellation names none).
+      - name: latest_raw_calendar_event_id
+        description: The bronze version the row's status came from; traces every meeting to its raw evidence.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: source('bronze', 'raw_calendar_events')
+                field: raw_calendar_event_id
