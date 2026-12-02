@@ -20,6 +20,14 @@ Object.defineProperty(window, "matchMedia", {
   }),
 });
 
+// jsdom has no ResizeObserver; Radix components (Checkbox, Select) measure themselves with it in every real browser.
+// They only need the constructor and its methods to exist here: layout does not happen in jsdom.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 // Node's own FormData class. Under jsdom the global FormData is jsdom's, and Node exposes its class only
 // through a parsed body.
 const NodeFormData = (await new Response(new URLSearchParams()).formData())
