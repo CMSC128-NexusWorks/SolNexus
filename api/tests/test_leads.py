@@ -29,6 +29,11 @@ def compile_model(name):
     # The build's snapshot time (macros/snapshot_time.sql): without Airflow's as_of variable, dbt uses the
     # transaction's start time too.
     sql = re.sub(r"\{\{\s*snapshot_time\(\)\s*\}\}", "current_timestamp", sql)
+    # The follow-up thresholds (macros/follow_up_thresholds.sql) at their dbt_project.yml defaults.
+    sql = re.sub(r"\{%-?\s*set thresholds = follow_up_thresholds\(\)\s*-?%\}", "", sql)
+    sql = re.sub(
+        r"\{\{\s*thresholds\['(\w+)'\]\s*\}\}", lambda m: PROJECT_VARS[m[1]], sql
+    )
     return re.sub(
         r"\{\{\s*ref\('([^']+)'\)\s*\}\}",
         lambda m: (
@@ -39,6 +44,15 @@ def compile_model(name):
         sql,
     )
 
+
+def project_vars():
+    """dbt_project.yml's whole-number vars (the follow-up thresholds), without a YAML dependency."""
+    project = (MODELS.parent / "dbt_project.yml").read_text(encoding="utf-8")
+    block = project.split("\nvars:\n", 1)[1].split("\n\n", 1)[0]
+    return dict(re.findall(r"^\s+(\w+):\s*(\d+)\s*$", block, re.MULTILINE))
+
+
+PROJECT_VARS = project_vars()
 
 # Silver tables publish() creates, in build order; a ref to one reads the published table, as in production.
 PUBLISHED = ("interactions", "meetings", "leads")
