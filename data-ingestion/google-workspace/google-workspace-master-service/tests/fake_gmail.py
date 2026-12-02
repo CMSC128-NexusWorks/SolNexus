@@ -62,19 +62,26 @@ class FakeMailbox:
         return self.messages.get(message_id)
 
     def get_message_metadata(self, message_id, headers):
-        """format=metadata: labels and the named headers (case-insensitive), read from the stored raw bytes."""
+        """format=metadata: labels and the named headers (case-insensitive), read from the stored raw bytes.
+
+        A test message whose raw bytes are deliberately broken carries its headers as "metadata_headers" instead:
+        Gmail still returns metadata for a message its full download cannot be parsed from.
+        """
         self.metadata_fetched.append(message_id)
         message = self.messages.get(message_id)
         if message is None:
             return None
-        raw = base64.urlsafe_b64decode(message["raw"] + "=" * (-len(message["raw"]) % 4))
-        parsed = BytesParser(policy=policy.default).parsebytes(raw, headersonly=True)
         wanted = {name.lower() for name in headers}
+        if "metadata_headers" in message:
+            pairs = list(message["metadata_headers"].items())
+        else:
+            raw = base64.urlsafe_b64decode(message["raw"] + "=" * (-len(message["raw"]) % 4))
+            pairs = list(BytesParser(policy=policy.default).parsebytes(raw, headersonly=True).items())
         return {
             "id": message["id"],
             "threadId": message["threadId"],
             "labelIds": list(message["labelIds"]),
-            "payload": {"headers": [{"name": n, "value": str(v)} for n, v in parsed.items() if n.lower() in wanted]},
+            "payload": {"headers": [{"name": n, "value": str(v)} for n, v in pairs if n.lower() in wanted]},
         }
 
     def _page(self, ids, page_token):
