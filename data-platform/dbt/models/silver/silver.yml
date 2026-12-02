@@ -152,6 +152,14 @@ models:
           - accepted_values:
               arguments:
                 values: ['booking_form']
+      - name: suggested_action
+        description: >
+          The first matching follow-up rule (lead follow-up contract, "Suggested actions"), or null. A suggestion:
+          staff act through the normal audited edit; it never changes app.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['demo_upcoming', 'demo_follow_up', 'reply_owed', 'suggest_close', 'prospect_quiet']
 
   - name: meetings
     description: >

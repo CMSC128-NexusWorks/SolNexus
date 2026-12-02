@@ -351,3 +351,164 @@ unit_tests:
         - {record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000e3', interaction_count: 0, last_inbound_at: null,                     last_outbound_at: null,                     waiting_on: null,     next_meeting_at: null,                     last_meeting_at: null,                     intent: null,          proposed_clinic_name: null,              proposed_contact_person: null,          proposed_contact_number: null,            proposal_source: null}
         - {record_type: inquiry, lead_id: '70000000-0000-4000-8000-0000000000f1', interaction_count: 2, last_inbound_at: '2026-11-29 01:00:00+00', last_outbound_at: '2026-11-29 01:00:00+00', waiting_on: prospect, next_meeting_at: null,                     last_meeting_at: null,                     intent: email_inquiry, proposed_clinic_name: New Name Clinic,   proposed_contact_person: Booker Person, proposed_contact_number: '0900-000-0000', proposal_source: booking_form}
         - {record_type: inquiry, lead_id: '70000000-0000-4000-8000-0000000000f2', interaction_count: 1, last_inbound_at: null,                     last_outbound_at: null,                     waiting_on: null,     next_meeting_at: null,                     last_meeting_at: null,                     intent: email_inquiry, proposed_clinic_name: null,              proposed_contact_person: null,          proposed_contact_number: null,            proposal_source: null}
+
+  - name: leads_suggested_actions_first_match_wins
+    description: >
+      One clinic per rule at the default thresholds (reply owed after 0 hours, quiet after 3 days, suggest closing
+      after 14), as of a pinned snapshot: a closed lead gets nothing even with a demo booked; an upcoming demo beats
+      everything; a held demo without a later message is a follow-up; then reply owed, suggest close, prospect quiet;
+      a short wait and no evidence get nothing.
+    model: leads
+    overrides:
+      vars:
+        as_of: '2026-12-01 00:00:00+00'
+    given:
+      - input: ref('stg_app__clinics')
+        format: sql
+        rows: |
+          select c.clinic_id::uuid, c.clinic_name::text, null::text as contact_person, null::text as person_spoken_to,
+                 null::text as calling_notes, null::text as contact_number, null::text as email,
+                 null::text as region, null::text as province, null::text as municipality, null::text as address,
+                 c.status_code::text, null::date as next_action_date, null::text as next_step,
+                 null::text as point_person, null::text as discovery_source, 'manual'::text as origin, 1 as version
+          from (values
+              ('20000000-0000-4000-8000-000000000001', 'Closed Clinic', 'closed'),
+              ('20000000-0000-4000-8000-000000000002', 'Upcoming Clinic', 'awaiting_demo'),
+              ('20000000-0000-4000-8000-000000000003', 'Held Clinic', 'awaiting_demo'),
+              ('20000000-0000-4000-8000-000000000004', 'Followed Clinic', 'follow_up_needed'),
+              ('20000000-0000-4000-8000-000000000005', 'Owed Clinic', 'contacted'),
+              ('20000000-0000-4000-8000-000000000006', 'Stale Clinic', 'contacted'),
+              ('20000000-0000-4000-8000-000000000007', 'Recent Clinic', 'contacted'),
+              ('20000000-0000-4000-8000-000000000008', 'Silent Clinic', 'contacted')
+          ) as c(clinic_id, clinic_name, status_code)
+      - input: ref('stg_app__lead_inquiries')
+        format: sql
+        rows: |
+          select null::uuid as inquiry_id, null::text as source_channel, null::text as source_account_id,
+                 null::text as external_participant_id, null::text as clinic_name_state, null::text as contact_person,
+                 null::text as contact_number, null::text as email, null::text as status_code,
+                 null::date as next_action_date, null::text as next_step, null::text as calling_notes,
+                 null::text as state, null::int as version
+          where false
+      - input: ref('interactions')
+        rows:
+          # Held: demo on 11-25, SolTech's last message was before it
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000003', direction: outbound, event_at: '2026-11-20 01:00:00+00'}
+          # Followed: SolTech followed up after the demo (11-26), no answer for 5 days
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000004', direction: outbound, event_at: '2026-11-26 00:00:00+00'}
+          # Owed: the prospect wrote last, a day ago
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000005', direction: outbound, event_at: '2026-11-28 00:00:00+00'}
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000005', direction: inbound,  event_at: '2026-11-30 00:00:00+00'}
+          # Stale: SolTech answered 21 days ago, nothing since
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000006', direction: inbound,  event_at: '2026-11-09 00:00:00+00'}
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000006', direction: outbound, event_at: '2026-11-10 00:00:00+00'}
+          # Recent: SolTech answered 2 days ago: not quiet yet
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000007', direction: outbound, event_at: '2026-11-29 00:00:00+00'}
+      - input: ref('meetings')
+        rows:
+          # Closed, yet with a demo still on the calendar: staff closed it, so nothing is suggested
+          - {meeting_id: '61000000-0000-4000-8000-000000000001', record_type: clinic, lead_id: '20000000-0000-4000-8000-000000000001', status: scheduled, starts_at: '2026-12-05 02:00:00+00', is_calendly: true}
+          - {meeting_id: '61000000-0000-4000-8000-000000000002', record_type: clinic, lead_id: '20000000-0000-4000-8000-000000000002', status: scheduled, starts_at: '2026-12-05 02:00:00+00', is_calendly: true}
+          - {meeting_id: '61000000-0000-4000-8000-000000000003', record_type: clinic, lead_id: '20000000-0000-4000-8000-000000000003', status: scheduled, starts_at: '2026-11-25 02:00:00+00', is_calendly: true}
+          - {meeting_id: '61000000-0000-4000-8000-000000000004', record_type: clinic, lead_id: '20000000-0000-4000-8000-000000000004', status: scheduled, starts_at: '2026-11-25 02:00:00+00', is_calendly: true}
+      - input: ref('stg_bronze__raw_calendar_events')
+        format: sql
+        rows: |
+          select null::uuid as raw_calendar_event_id, null::text as source_account_id,
+                 null::text as source_calendar_id, null::text as source_event_id, null::text as source_etag,
+                 null::timestamptz as source_updated_at, null::text as event_status,
+                 null::text as external_participant_id, null::timestamptz as starts_at, null::timestamptz as ends_at,
+                 null::text as event_timezone, null::timestamptz as ingested_at, null::boolean as is_calendly,
+                 null::text as form_clinic_name, null::text as form_invitee_name, null::text as form_contact_number
+          where false
+    expect:
+      rows:
+        - {lead_id: '20000000-0000-4000-8000-000000000001', suggested_action: null}
+        - {lead_id: '20000000-0000-4000-8000-000000000002', suggested_action: demo_upcoming}
+        - {lead_id: '20000000-0000-4000-8000-000000000003', suggested_action: demo_follow_up}
+        - {lead_id: '20000000-0000-4000-8000-000000000004', suggested_action: prospect_quiet}
+        - {lead_id: '20000000-0000-4000-8000-000000000005', suggested_action: reply_owed}
+        - {lead_id: '20000000-0000-4000-8000-000000000006', suggested_action: suggest_close}
+        - {lead_id: '20000000-0000-4000-8000-000000000007', suggested_action: null}
+        - {lead_id: '20000000-0000-4000-8000-000000000008', suggested_action: null}
+
+  - name: leads_suggested_actions_follow_the_thresholds
+    description: >
+      The same leads with SolTech's thresholds changed (reply owed after 48 hours, quiet after 1 day, suggest closing
+      after 30): the day-old message is not owed yet, the 2-day wait is quiet, and the 21-day wait is only quiet.
+    model: leads
+    overrides:
+      vars:
+        as_of: '2026-12-01 00:00:00+00'
+        reply_owed_after_hours: 48
+        prospect_quiet_after_days: 1
+        suggest_close_after_days: 30
+    given:
+      - input: ref('stg_app__clinics')
+        format: sql
+        rows: |
+          select c.clinic_id::uuid, c.clinic_name::text, null::text as contact_person, null::text as person_spoken_to,
+                 null::text as calling_notes, null::text as contact_number, null::text as email,
+                 null::text as region, null::text as province, null::text as municipality, null::text as address,
+                 c.status_code::text, null::date as next_action_date, null::text as next_step,
+                 null::text as point_person, null::text as discovery_source, 'manual'::text as origin, 1 as version
+          from (values
+              ('20000000-0000-4000-8000-000000000001', 'Closed Clinic', 'closed'),
+              ('20000000-0000-4000-8000-000000000002', 'Upcoming Clinic', 'awaiting_demo'),
+              ('20000000-0000-4000-8000-000000000003', 'Held Clinic', 'awaiting_demo'),
+              ('20000000-0000-4000-8000-000000000004', 'Followed Clinic', 'follow_up_needed'),
+              ('20000000-0000-4000-8000-000000000005', 'Owed Clinic', 'contacted'),
+              ('20000000-0000-4000-8000-000000000006', 'Stale Clinic', 'contacted'),
+              ('20000000-0000-4000-8000-000000000007', 'Recent Clinic', 'contacted'),
+              ('20000000-0000-4000-8000-000000000008', 'Silent Clinic', 'contacted')
+          ) as c(clinic_id, clinic_name, status_code)
+      - input: ref('stg_app__lead_inquiries')
+        format: sql
+        rows: |
+          select null::uuid as inquiry_id, null::text as source_channel, null::text as source_account_id,
+                 null::text as external_participant_id, null::text as clinic_name_state, null::text as contact_person,
+                 null::text as contact_number, null::text as email, null::text as status_code,
+                 null::date as next_action_date, null::text as next_step, null::text as calling_notes,
+                 null::text as state, null::int as version
+          where false
+      - input: ref('interactions')
+        rows:
+          # Held: demo on 11-25, SolTech's last message was before it
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000003', direction: outbound, event_at: '2026-11-20 01:00:00+00'}
+          # Followed: SolTech followed up after the demo (11-26), no answer for 5 days
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000004', direction: outbound, event_at: '2026-11-26 00:00:00+00'}
+          # Owed: the prospect wrote last, a day ago
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000005', direction: outbound, event_at: '2026-11-28 00:00:00+00'}
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000005', direction: inbound,  event_at: '2026-11-30 00:00:00+00'}
+          # Stale: SolTech answered 21 days ago, nothing since
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000006', direction: inbound,  event_at: '2026-11-09 00:00:00+00'}
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000006', direction: outbound, event_at: '2026-11-10 00:00:00+00'}
+          # Recent: SolTech answered 2 days ago: not quiet yet
+          - {is_linked: true, clinic_id: '20000000-0000-4000-8000-000000000007', direction: outbound, event_at: '2026-11-29 00:00:00+00'}
+      - input: ref('meetings')
+        rows:
+          # Closed, yet with a demo still on the calendar: staff closed it, so nothing is suggested
+          - {meeting_id: '61000000-0000-4000-8000-000000000001', record_type: clinic, lead_id: '20000000-0000-4000-8000-000000000001', status: scheduled, starts_at: '2026-12-05 02:00:00+00', is_calendly: true}
+          - {meeting_id: '61000000-0000-4000-8000-000000000002', record_type: clinic, lead_id: '20000000-0000-4000-8000-000000000002', status: scheduled, starts_at: '2026-12-05 02:00:00+00', is_calendly: true}
+          - {meeting_id: '61000000-0000-4000-8000-000000000003', record_type: clinic, lead_id: '20000000-0000-4000-8000-000000000003', status: scheduled, starts_at: '2026-11-25 02:00:00+00', is_calendly: true}
+          - {meeting_id: '61000000-0000-4000-8000-000000000004', record_type: clinic, lead_id: '20000000-0000-4000-8000-000000000004', status: scheduled, starts_at: '2026-11-25 02:00:00+00', is_calendly: true}
+      - input: ref('stg_bronze__raw_calendar_events')
+        format: sql
+        rows: |
+          select null::uuid as raw_calendar_event_id, null::text as source_account_id,
+                 null::text as source_calendar_id, null::text as source_event_id, null::text as source_etag,
+                 null::timestamptz as source_updated_at, null::text as event_status,
+                 null::text as external_participant_id, null::timestamptz as starts_at, null::timestamptz as ends_at,
+                 null::text as event_timezone, null::timestamptz as ingested_at, null::boolean as is_calendly,
+                 null::text as form_clinic_name, null::text as form_invitee_name, null::text as form_contact_number
+          where false
+    expect:
+      rows:
+        - {lead_id: '20000000-0000-4000-8000-000000000001', suggested_action: null}
+        - {lead_id: '20000000-0000-4000-8000-000000000002', suggested_action: demo_upcoming}
+        - {lead_id: '20000000-0000-4000-8000-000000000003', suggested_action: demo_follow_up}
+        - {lead_id: '20000000-0000-4000-8000-000000000004', suggested_action: prospect_quiet}
+        - {lead_id: '20000000-0000-4000-8000-000000000005', suggested_action: null}
+        - {lead_id: '20000000-0000-4000-8000-000000000006', suggested_action: prospect_quiet}
+        - {lead_id: '20000000-0000-4000-8000-000000000007', suggested_action: prospect_quiet}
+        - {lead_id: '20000000-0000-4000-8000-000000000008', suggested_action: null}

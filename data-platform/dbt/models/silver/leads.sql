@@ -9,6 +9,8 @@
 -- details. All are suggestions derived from evidence; none ever writes app. "Now" is snapshot_time(), the build's
 -- snapshot, so every row of one publication agrees on it.
 
+{%- set thresholds = follow_up_thresholds() %}
+
 with clinics as (
     select * from {{ ref('stg_app__clinics') }}
 ),
@@ -202,9 +204,10 @@ leads as (
     select * from clinic_leads
     union all
     select * from inquiry_leads
-)
+),
 
-select
+signals as (
+    select
     lead_id,
     record_type,
     clinic_id,
@@ -248,3 +251,28 @@ select
     proposed_contact_number,
     case when proposed_clinic_name is not null then 'booking_form' end as proposal_source
 from leads
+)
+
+select
+    signals.*,
+    -- Suggested actions v1 (lead follow-up contract): the first matching rule decides. Meetings come first because a
+    -- booked or held demo is SolTech's strongest signal; suggest_close comes before prospect_quiet because it is the
+    -- longer wait. Waits run from the last message to the build's snapshot time, in elapsed time (no business hours).
+    case
+        -- A closed lead needs nothing: staff decided.
+        when status_code = 'closed' then null
+        when next_meeting_at is not null then 'demo_upcoming'
+        -- SolTech always follows up after a demo: nothing sent since the demo started means it is still owed.
+        when last_meeting_at is not null and (last_outbound_at is null or last_outbound_at < last_meeting_at)
+            then 'demo_follow_up'
+        when waiting_on = 'soltech'
+             and last_inbound_at <= {{ snapshot_time() }} - make_interval(hours => {{ thresholds['reply_owed_after_hours'] }})
+            then 'reply_owed'
+        when waiting_on = 'prospect'
+             and last_outbound_at <= {{ snapshot_time() }} - make_interval(days => {{ thresholds['suggest_close_after_days'] }})
+            then 'suggest_close'
+        when waiting_on = 'prospect'
+             and last_outbound_at <= {{ snapshot_time() }} - make_interval(days => {{ thresholds['prospect_quiet_after_days'] }})
+            then 'prospect_quiet'
+    end as suggested_action
+from signals
