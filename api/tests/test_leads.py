@@ -26,24 +26,29 @@ def compile_model(name):
         lambda m: f"{m[1]}.{m[2]}",
         sql,
     )
+    # The build's snapshot time (macros/snapshot_time.sql): without Airflow's as_of variable, dbt uses the
+    # transaction's start time too.
+    sql = re.sub(r"\{\{\s*snapshot_time\(\)\s*\}\}", "current_timestamp", sql)
     return re.sub(
         r"\{\{\s*ref\('([^']+)'\)\s*\}\}",
         lambda m: (
-            "silver.interactions"
-            if m[1] == "interactions"
+            f"silver.{m[1]}"
+            if m[1] in PUBLISHED
             else "(" + compile_model(m[1]) + ")"
         ),
         sql,
     )
 
 
+# Silver tables publish() creates, in build order; a ref to one reads the published table, as in production.
+PUBLISHED = ("interactions", "meetings", "leads")
+
+
 def publish(conn):
-    for name in ["leads", "interactions"]:
+    for name in reversed(PUBLISHED):
         conn.execute(text(f"DROP TABLE IF EXISTS silver.{name}"))
-    conn.exec_driver_sql(
-        "CREATE TABLE silver.interactions AS " + compile_model("interactions")
-    )
-    conn.exec_driver_sql("CREATE TABLE silver.leads AS " + compile_model("leads"))
+    for name in PUBLISHED:
+        conn.exec_driver_sql(f"CREATE TABLE silver.{name} AS " + compile_model(name))
     conn.execute(
         text(
             """INSERT INTO app.pipeline_runs(pipeline,dag_id,airflow_run_id,status,started_at,finished_at,data_as_of)
