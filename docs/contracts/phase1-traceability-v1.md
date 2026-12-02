@@ -14,6 +14,7 @@ Status: **draft for team review, October 19, 2026**. This maps requirements to t
 | FR-19 current lead export | Snapshot columns/marker and authorization in data/API contract | SNX-53 export | Column approval and formula escaping |
 | FR-20 manual clinic creation | Stable clinic ID, nullable fields, API example, source identity confirmation | SNX-48 create UI/API, SNX-26 schema | Form/status vocabulary approval |
 | FR-21 spreadsheet-style dashboard row correction | Versioned edits, audit, unknown-name inquiry, and clinic confirmation flow in data/API contract | SNX-26 schema, SNX-29 projection, SNX-30 API, SNX-31 dashboard, SNX-43 acceptance | Team capacity and acceptance gate review |
+| FR-22 calendar bookings; booking inquiries and follow-up | [Calendar contract](google-calendar-v1.md): event versions, identity through the Gmail key, booking inquiries, `silver.meetings`, the meetings API, the booking form's proposal and booking evidence for confirmation, clinic matches; [lead follow-up contract](lead-follow-up-v1.md): signals and suggested actions | SNX-71 schema, SNX-72 connector, SNX-73 dbt, SNX-74 API, SNX-75 dashboard, SNX-76 e2e | Live checks on SolTech's account (`--calendar-check`); SolTech's follow-up thresholds |
 | Manual call log, snooze, collapse | Separate product choices; wireframes alone do not approve them | SNX-49 remainder, SNX-50 or later | Client/team decision |
 
 ## Required review evidence
