@@ -178,6 +178,18 @@ unit_tests:
           - {clinic_id: '10000000-0000-4000-8000-0000000000c2', is_linked: true,  event_at: '2026-10-20 00:00:00+00', ingested_at: '2026-10-20 00:05:00+00'}
           # unlinked message: belongs to no lead
           - {clinic_id: null,                                   is_linked: false, event_at: '2026-10-27 00:00:00+00', ingested_at: '2026-10-27 00:05:00+00'}
+      - input: ref('meetings')
+        rows: []
+      - input: ref('stg_bronze__raw_calendar_events')
+        format: sql
+        rows: |
+          select null::uuid as raw_calendar_event_id, null::text as source_account_id,
+                 null::text as source_calendar_id, null::text as source_event_id, null::text as source_etag,
+                 null::timestamptz as source_updated_at, null::text as event_status,
+                 null::text as external_participant_id, null::timestamptz as starts_at, null::timestamptz as ends_at,
+                 null::text as event_timezone, null::timestamptz as ingested_at, null::boolean as is_calendly,
+                 null::text as form_clinic_name, null::text as form_invitee_name, null::text as form_contact_number
+          where false
     expect:
       rows:
         - {record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000c1', clinic_name: Harbor Clinic, clinic_name_state: confirmed, interaction_count: 3, last_interaction_at: '2026-10-18 02:00:00+00'}
@@ -257,3 +269,85 @@ unit_tests:
         - {source_account_id: test-mailbox,  source_event_id: evt-edit, status: tentative, starts_at: '2026-12-20 02:00:00+00', reschedule_count: 0, booked_at: '2026-12-01 03:00:00+00', last_changed_at: '2026-12-02 03:00:00+00', is_calendly: true,  external_participant_id: b@example.test, record_type: inquiry, lead_id: '70000000-0000-4000-8000-0000000000d1', latest_raw_calendar_event_id: '50000000-0000-4000-8000-000000000005'}
         - {source_account_id: test-mailbox,  source_event_id: evt-tie,  status: scheduled, starts_at: '2026-12-21 03:00:00+00', reschedule_count: 1, booked_at: '2026-12-01 05:00:00+00', last_changed_at: '2026-12-01 05:00:00+00', is_calendly: false, external_participant_id: c@example.test, record_type: null,    lead_id: null,                                   latest_raw_calendar_event_id: '50000000-0000-4000-8000-000000000007'}
         - {source_account_id: other-mailbox, source_event_id: evt-life, status: scheduled, starts_at: '2026-12-15 02:00:00+00', reschedule_count: 0, booked_at: '2026-12-01 01:00:00+00', last_changed_at: '2026-12-01 01:00:00+00', is_calendly: true,  external_participant_id: a@example.test, record_type: null,    lead_id: null,                                   latest_raw_calendar_event_id: '50000000-0000-4000-8000-000000000008'}
+
+  # --- silver.leads follow-up signals (SNX-73, docs/contracts/lead-follow-up-v1.md) ---
+
+  - name: leads_follow_up_signals
+    description: >
+      As of a pinned snapshot time: who is waiting (a tie counts as replied), the next and last meeting (cancelled
+      ones ignored), intent (a cancelled booking alone is not demo_booked), an inquiry's own activity, and the
+      booking form's proposal from the inquiry's latest booked meeting (even a cancelled one). An imported clinic
+      without evidence gets nulls and zero activity.
+    model: leads
+    overrides:
+      vars:
+        as_of: '2026-12-01 00:00:00+00'
+    given:
+      - input: ref('stg_app__clinics')
+        format: sql
+        rows: |
+          select c.clinic_id::uuid, c.clinic_name::text, null::text as contact_person, null::text as person_spoken_to,
+                 null::text as calling_notes, null::text as contact_number, null::text as email,
+                 null::text as region, null::text as province, null::text as municipality, null::text as address,
+                 'contacted'::text as status_code, null::date as next_action_date, null::text as next_step,
+                 null::text as point_person, null::text as discovery_source, 'manual'::text as origin, 1 as version
+          from (values
+              ('10000000-0000-4000-8000-0000000000e1', 'Demo Clinic'),
+              ('10000000-0000-4000-8000-0000000000e2', 'Mail Clinic'),
+              ('10000000-0000-4000-8000-0000000000e3', 'Imported Clinic')
+          ) as c(clinic_id, clinic_name)
+      - input: ref('stg_app__lead_inquiries')
+        format: sql
+        rows: |
+          select i.inquiry_id::uuid, 'gmail'::text as source_channel, 'test-mailbox'::text as source_account_id,
+                 i.participant::text as external_participant_id, 'unknown'::text as clinic_name_state,
+                 null::text as contact_person, null::text as contact_number, i.participant::text as email,
+                 null::text as status_code, null::date as next_action_date, null::text as next_step,
+                 null::text as calling_notes, 'open'::text as state, 1 as version
+          from (values
+              ('70000000-0000-4000-8000-0000000000f1', 'booker@example.test'),
+              ('70000000-0000-4000-8000-0000000000f2', 'asker@example.test')
+          ) as i(inquiry_id, participant)
+      - input: ref('interactions')
+        rows:
+          # Demo Clinic: the prospect wrote, SolTech answered later -> waiting on the prospect
+          - {is_linked: true, clinic_id: '10000000-0000-4000-8000-0000000000e1', direction: inbound,  event_at: '2026-11-20 01:00:00+00'}
+          - {is_linked: true, clinic_id: '10000000-0000-4000-8000-0000000000e1', direction: outbound, event_at: '2026-11-21 01:00:00+00'}
+          # Mail Clinic: the prospect wrote last -> waiting on SolTech
+          - {is_linked: true, clinic_id: '10000000-0000-4000-8000-0000000000e2', direction: outbound, event_at: '2026-11-27 01:00:00+00'}
+          - {is_linked: true, clinic_id: '10000000-0000-4000-8000-0000000000e2', direction: inbound,  event_at: '2026-11-28 01:00:00+00'}
+          # booker's inquiry: question and answer at the same minute -> a tie counts as replied
+          - {is_linked: false, inquiry_id: '70000000-0000-4000-8000-0000000000f1', direction: inbound,  event_at: '2026-11-29 01:00:00+00'}
+          - {is_linked: false, inquiry_id: '70000000-0000-4000-8000-0000000000f1', direction: outbound, event_at: '2026-11-29 01:00:00+00'}
+          # asker's inquiry: one email without a provider time: counted, never a time, still an inbound message
+          - {is_linked: false, inquiry_id: '70000000-0000-4000-8000-0000000000f2', direction: inbound,  event_at: null}
+      - input: ref('meetings')
+        rows:
+          - {meeting_id: '60000000-0000-4000-8000-000000000001', source_account_id: test-mailbox, source_calendar_id: primary, source_event_id: evt-held,     record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000e1', status: scheduled, starts_at: '2026-11-25 02:00:00+00', booked_at: '2026-11-10 00:00:00+00', is_calendly: true}
+          - {meeting_id: '60000000-0000-4000-8000-000000000002', source_account_id: test-mailbox, source_calendar_id: primary, source_event_id: evt-next,     record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000e1', status: scheduled, starts_at: '2026-12-10 02:00:00+00', booked_at: '2026-11-26 00:00:00+00', is_calendly: true}
+          - {meeting_id: '60000000-0000-4000-8000-000000000003', source_account_id: test-mailbox, source_calendar_id: primary, source_event_id: evt-sooner,   record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000e1', status: cancelled, starts_at: '2026-12-05 02:00:00+00', booked_at: '2026-11-27 00:00:00+00', is_calendly: true}
+          # booker: an older booking, then a newer one that was cancelled; the newer one's form answers win
+          - {meeting_id: '60000000-0000-4000-8000-000000000004', source_account_id: test-mailbox, source_calendar_id: primary, source_event_id: evt-old-form, record_type: inquiry, lead_id: '70000000-0000-4000-8000-0000000000f1', status: cancelled, starts_at: '2026-12-03 02:00:00+00', booked_at: '2026-11-20 00:00:00+00', is_calendly: true}
+          - {meeting_id: '60000000-0000-4000-8000-000000000005', source_account_id: test-mailbox, source_calendar_id: primary, source_event_id: evt-new-form, record_type: inquiry, lead_id: '70000000-0000-4000-8000-0000000000f1', status: cancelled, starts_at: '2026-12-04 02:00:00+00', booked_at: '2026-11-29 00:00:00+00', is_calendly: true}
+      - input: ref('stg_bronze__raw_calendar_events')
+        format: sql
+        rows: |
+          select v.id::uuid as raw_calendar_event_id, 'test-mailbox'::text as source_account_id,
+                 'primary'::text as source_calendar_id, v.event::text as source_event_id, v.etag::text as source_etag,
+                 v.updated::timestamptz as source_updated_at, 'confirmed'::text as event_status,
+                 'booker@example.test'::text as external_participant_id,
+                 '2026-12-04 02:00:00+00'::timestamptz as starts_at, '2026-12-04 02:30:00+00'::timestamptz as ends_at,
+                 'Asia/Manila'::text as event_timezone, v.updated::timestamptz as ingested_at, true as is_calendly,
+                 v.clinic::text as form_clinic_name, 'Booker Person'::text as form_invitee_name,
+                 '0900-000-0000'::text as form_contact_number
+          from (values
+              ('51000000-0000-4000-8000-000000000001', 'evt-old-form', 'o1', '2026-11-20 00:00:00+00', 'Old Name Clinic'),
+              ('51000000-0000-4000-8000-000000000002', 'evt-new-form', 'n1', '2026-11-29 00:00:00+00', 'New Name Clinic')
+          ) as v(id, event, etag, updated, clinic)
+    expect:
+      rows:
+        - {record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000e1', interaction_count: 2, last_inbound_at: '2026-11-20 01:00:00+00', last_outbound_at: '2026-11-21 01:00:00+00', waiting_on: prospect, next_meeting_at: '2026-12-10 02:00:00+00', last_meeting_at: '2026-11-25 02:00:00+00', intent: demo_booked,   proposed_clinic_name: null,              proposed_contact_person: null,          proposed_contact_number: null,            proposal_source: null}
+        - {record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000e2', interaction_count: 2, last_inbound_at: '2026-11-28 01:00:00+00', last_outbound_at: '2026-11-27 01:00:00+00', waiting_on: soltech,  next_meeting_at: null,                     last_meeting_at: null,                     intent: email_inquiry, proposed_clinic_name: null,              proposed_contact_person: null,          proposed_contact_number: null,            proposal_source: null}
+        - {record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000e3', interaction_count: 0, last_inbound_at: null,                     last_outbound_at: null,                     waiting_on: null,     next_meeting_at: null,                     last_meeting_at: null,                     intent: null,          proposed_clinic_name: null,              proposed_contact_person: null,          proposed_contact_number: null,            proposal_source: null}
+        - {record_type: inquiry, lead_id: '70000000-0000-4000-8000-0000000000f1', interaction_count: 2, last_inbound_at: '2026-11-29 01:00:00+00', last_outbound_at: '2026-11-29 01:00:00+00', waiting_on: prospect, next_meeting_at: null,                     last_meeting_at: null,                     intent: email_inquiry, proposed_clinic_name: New Name Clinic,   proposed_contact_person: Booker Person, proposed_contact_number: '0900-000-0000', proposal_source: booking_form}
+        - {record_type: inquiry, lead_id: '70000000-0000-4000-8000-0000000000f2', interaction_count: 1, last_inbound_at: null,                     last_outbound_at: null,                     waiting_on: null,     next_meeting_at: null,                     last_meeting_at: null,                     intent: email_inquiry, proposed_clinic_name: null,              proposed_contact_person: null,          proposed_contact_number: null,            proposal_source: null}

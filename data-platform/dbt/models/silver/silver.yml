@@ -114,9 +114,44 @@ models:
       - name: last_interaction_at
         description: Latest provider event time among linked interactions; null when there is none.
       - name: interaction_count
-        description: Number of linked interactions; 0 for inquiries and clinics without messages.
+        description: >
+          Number of the lead's interactions: a clinic's linked messages, an inquiry's messages with its exact
+          identity key (SNX-73); 0 when there are none.
         tests:
           - not_null
+      # Follow-up signals, docs/contracts/lead-follow-up-v1.md. Suggestions only; never written to app.
+      - name: last_inbound_at
+        description: Latest provider event time of the lead's inbound messages.
+      - name: last_outbound_at
+        description: Latest provider event time of the lead's outbound messages.
+      - name: waiting_on
+        description: "'soltech' when the prospect wrote last, 'prospect' when SolTech did (a tie counts as replied); null without timed messages."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['soltech', 'prospect']
+      - name: next_meeting_at
+        description: Earliest start of the lead's non-cancelled meetings after the build's snapshot time.
+      - name: last_meeting_at
+        description: Latest start of the lead's non-cancelled meetings at or before the build's snapshot time.
+      - name: intent
+        description: "'demo_booked' with a non-cancelled meeting, else 'email_inquiry' with an inbound message, else null."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['demo_booked', 'email_inquiry']
+      - name: proposed_clinic_name
+        description: Inquiries only. The booking form's clinic name from the inquiry's latest booked Calendly meeting; a proposal, never a confirmed name.
+      - name: proposed_contact_person
+        description: Inquiries only. The booking form's invitee name.
+      - name: proposed_contact_number
+        description: Inquiries only. The booking form's contact number.
+      - name: proposal_source
+        description: "'booking_form' when a proposal is present, else null."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['booking_form']
 
   - name: meetings
     description: >
