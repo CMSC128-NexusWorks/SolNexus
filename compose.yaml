@@ -173,6 +173,10 @@ services:
       # What a Gmail scan reads (moved here from the Airflow DAG): optional lead label, full-sync window.
       GMAIL_LABEL_ID: ${GMAIL_LABEL_ID:-}
       GMAIL_BACKFILL_QUERY: ${GMAIL_BACKFILL_QUERY:-newer_than:30d}
+      # Gmail selection (SNX-77, docs/contracts/gmail-selection-v1.md): senders that are never client mail (addresses
+      # or domains, comma-separated) and a label staff apply to include anything. Both optional.
+      GMAIL_EXCLUDED_SENDERS: ${GMAIL_EXCLUDED_SENDERS:-}
+      GMAIL_INCLUDE_LABEL_ID: ${GMAIL_INCLUDE_LABEL_ID:-}
       # Google's addresses by default. To run against the mock instead, set both to the mock's, e.g.
       # http://google-workspace-mock:8090/gmail/v1/users/me and http://google-workspace-mock:8090/token.
       GOOGLE_GMAIL_API_ROOT: ${GOOGLE_GMAIL_API_ROOT:-https://gmail.googleapis.com/gmail/v1/users/me}
@@ -248,6 +252,9 @@ services:
       GOOGLE_GMAIL_API_ROOT: http://google-workspace-mock:8090/gmail/v1/users/me
       GOOGLE_CALENDAR_API_ROOT: http://google-workspace-mock:8090/calendar/v3
       GOOGLE_INTERNAL_DOMAINS: soltech.example.test
+      # Selection as the contract tests expect it (contract-tests/conftest.py, GMAIL_SETTINGS): keep them equal.
+      GMAIL_EXCLUDED_SENDERS: cloudhost-vendor.example.test
+      GMAIL_INCLUDE_LABEL_ID: Label_SolNexus
       # The master measures the backfill window from the real clock, the mock's events sit around its fixed seed
       # date: ten years keeps every seeded booking in the window whenever the tests run.
       GOOGLE_CALENDAR_BACKFILL_DAYS: "3650"

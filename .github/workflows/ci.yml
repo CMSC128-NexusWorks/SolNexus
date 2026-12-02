@@ -290,6 +290,8 @@ jobs:
             --env GOOGLE_GMAIL_API_ROOT=http://127.0.0.1:18090/gmail/v1/users/me \
             --env GOOGLE_CALENDAR_API_ROOT=http://127.0.0.1:18090/calendar/v3 \
             --env GOOGLE_INTERNAL_DOMAINS=soltech.example.test \
+            --env GMAIL_EXCLUDED_SENDERS=cloudhost-vendor.example.test \
+            --env GMAIL_INCLUDE_LABEL_ID=Label_SolNexus \
             --env GOOGLE_CALENDAR_BACKFILL_DAYS=3650 \
             --env GOOGLE_TOKEN_URI=http://127.0.0.1:18090/token \
             solnexus-google-workspace-master:ci
