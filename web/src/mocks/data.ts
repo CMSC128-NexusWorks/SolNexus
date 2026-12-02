@@ -58,6 +58,9 @@ export const MOCK_LEADS: LeadRow[] = [
     last_contact_at: daysAgo(7),
     channels: ["gmail"],
     version: 1,
+    intent: "email_inquiry",
+    waiting_on: "prospect",
+    suggested_action: "prospect_quiet",
   },
   {
     lead_id: clinicId(2),

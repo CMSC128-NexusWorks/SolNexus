@@ -24,6 +24,9 @@ export const getPipelineStatus = () => apiFetch<PipelineStatus>("/pipeline/statu
 export const getLead = (id: string) => apiFetch<LeadRow>(`/leads/${id}`);
 export const getNeedsName = (cursor?: string) =>
   apiFetch<LeadsPage>("/leads/needs-name", { query: { cursor } });
+/** Leads with a suggested follow-up, in the lead follow-up contract's rule order (SNX-75). */
+export const getSuggestedLeads = (cursor?: string) =>
+  apiFetch<LeadsPage>("/leads/suggested", { query: { cursor } });
 export type RowChanges = Partial<
   Pick<
     LeadRow,

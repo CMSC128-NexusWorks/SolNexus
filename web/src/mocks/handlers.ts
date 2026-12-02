@@ -239,6 +239,26 @@ export const handlers = [
       page(MOCK_LEADS.filter((r) => r.record_type === "inquiry" && !r.next_action_date)),
     );
   }),
+  // Suggested follow-ups (SNX-75): rows with a suggestion, in the lead follow-up contract's rule order.
+  http.get(api("/leads/suggested"), async () => {
+    await delay(300);
+    if (!mockSessionUser()) return unauthorized();
+    const failure = await readFailure();
+    if (failure) return failure;
+    const order = [
+      "demo_upcoming",
+      "demo_follow_up",
+      "reply_owed",
+      "suggest_close",
+      "prospect_quiet",
+    ];
+    const name = (row: LeadRow) => (row.clinic_name ?? "Clinic name unknown").toLowerCase();
+    const items = MOCK_LEADS.filter((row) => row.suggested_action)
+      .map((row) => ({ row, rank: order.indexOf(row.suggested_action as string) }))
+      .sort((a, b) => a.rank - b.rank || name(a.row).localeCompare(name(b.row)))
+      .map(({ row }) => row);
+    return HttpResponse.json(page(items));
+  }),
   http.get(api("/leads/:id"), async ({ params, request }) => {
     if (!mockSessionUser()) return unauthorized();
     const failure = await readFailure();

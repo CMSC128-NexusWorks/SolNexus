@@ -1,12 +1,15 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   confirmClinic,
+  getClinicMatches,
   getDueLeads,
   getLead,
   getLeadHistory,
+  getLeadMeetings,
   getLeads,
   getNeedsName,
   getPipelineStatus,
+  getSuggestedLeads,
   updateLead,
   type Confirmation,
   type RowChanges,
@@ -19,8 +22,11 @@ export const leadKeys = {
   list: (query: LeadsQuery) => ["leads", "list", query] as const,
   due: () => ["leads", "due"] as const,
   needsName: () => ["leads", "needs-name"] as const,
+  suggested: () => ["leads", "suggested"] as const,
   detail: (id: string) => ["leads", "detail", id] as const,
   history: (id: string) => ["leads", "history", id] as const,
+  meetings: (id: string) => ["leads", "meetings", id] as const,
+  clinicMatches: (id: string) => ["leads", "clinic-matches", id] as const,
 };
 export const pipelineKey = ["pipeline", "status"] as const;
 
@@ -50,6 +56,33 @@ export function useNeedsName(enabled = true) {
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => getNeedsName(pageParam),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
+  });
+}
+export function useSuggestedLeads(enabled = true) {
+  return useInfiniteQuery({
+    queryKey: leadKeys.suggested(),
+    enabled,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => getSuggestedLeads(pageParam),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+  });
+}
+/** A lead's meetings (SNX-74): upcoming first, then the rest, as the API orders them. */
+export function useLeadMeetings(id: string) {
+  return useInfiniteQuery({
+    queryKey: leadKeys.meetings(id),
+    enabled: Boolean(id),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => getLeadMeetings(id, pageParam),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+  });
+}
+/** Existing clinics an open inquiry may already be; offered before creating a new clinic. */
+export function useClinicMatches(inquiryId: string, enabled = true) {
+  return useQuery({
+    queryKey: leadKeys.clinicMatches(inquiryId),
+    queryFn: () => getClinicMatches(inquiryId),
+    enabled: enabled && Boolean(inquiryId),
   });
 }
 export function useLead(id: string) {
@@ -91,6 +124,8 @@ export function useClinicConfirmation(id: string, onConfirmed: (lead: LeadRow) =
       // A closed inquiry ceases to be a readable lead: evict it before refetching active tables.
       client.removeQueries({ queryKey: leadKeys.detail(id) });
       client.removeQueries({ queryKey: leadKeys.history(id) });
+      client.removeQueries({ queryKey: leadKeys.meetings(id) });
+      client.removeQueries({ queryKey: leadKeys.clinicMatches(id) });
       onConfirmed(lead);
       await client.invalidateQueries({ queryKey: leadKeys.all });
     },
