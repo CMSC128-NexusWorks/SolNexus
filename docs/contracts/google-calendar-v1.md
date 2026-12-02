@@ -101,9 +101,10 @@ every connector follows.
 - **`410 Gone`:** the token expired; run a full sync again. Replays are no-ops in bronze, so re-reading is safe, only
   slower.
 
-Whether the first full sync can be bounded to a recent window (`GOOGLE_CALENDAR_BACKFILL_DAYS`) while still returning a
-sync token is to be verified against the API in the extraction ticket. If it cannot, the full sync reads the whole
-calendar and the selection rule keeps bronze small.
+The first full sync is bounded to a recent window (`GOOGLE_CALENDAR_BACKFILL_DAYS`, default 90, implemented in
+SNX-72). Whether Google still returns a sync token for a bounded full sync is verified on the live account with the
+SNX-21 probe's `--calendar-check` (the mock does return one). If it does not, the master saves no cursor, counts
+`full_sync_without_token`, and the next scan is a full sync again: correct, only slower.
 
 ## Identity and resolution (*decided*)
 
@@ -187,5 +188,6 @@ their description in the verified layout, including one booking with a guest.
 | `GOOGLE_INTERNAL_DOMAINS` value | SolTech's Workspace domain(s); set per environment |
 | Does a meeting count toward `last_contact_at` or the Due today rule? | No in v1: meetings show as `next_meeting_at` / `last_meeting_at` only, so the existing due semantics do not change |
 | Review UI for unresolved calendar events | Unknown invitees surface as inquiries; other `needs_review` events wait for a later review-queue ticket |
-| Full-sync window | 90 days back, if the API allows a bounded full sync (see Incremental sync) |
-| Where Calendly's form answers appear | In the Google event description; verify on the live account in SNX-72, otherwise ingest Calendly's notification emails as booking evidence (see SolTech's booking form) |
+| Full-sync window | 90 days back (implemented). Whether Google returns a sync token for it: live check (`--calendar-check`) |
+| Where Calendly's form answers appear | Assumed: the Google event description, labels `Invitee`, `Invitee Email`, `Clinic/Hospital Name`, `Cellphone/Contact Number`, `Guests:`. Live check (`--calendar-check`); if the answers are not there, ingest Calendly's notification emails as booking evidence (see SolTech's booking form) |
+| Primary calendar title | Assumed to be the owner's address, so the master can refuse a token for another account; a display name skips that check. Live check (`--calendar-check`) |

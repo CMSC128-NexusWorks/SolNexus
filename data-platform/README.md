@@ -4,23 +4,27 @@ The batch side of SolNexus, laid out like the Glynac Airflow platform: DAGs and 
 root, the dbt project in [dbt/](dbt), both run by the project's Airflow image. Source connectors are not
 here: they live in [data-ingestion/](../data-ingestion/README.md), and the platform only orchestrates them.
 
-Two DAGs run the Phase 1 pipeline (SNX-33):
+Three DAGs run the Phase 1 pipeline (SNX-33, SNX-72):
 
 | DAG | Schedule (Asia/Manila) | Does |
 |---|---|---|
 | `ingest_email` | Hourly at :00 (`GMAIL_SYNC_SCHEDULE`) | Asks the Google Workspace master for a Gmail scan over HTTP and waits for it (SNX-70). The scan copies the mailbox into `bronze.raw_messages` (SNX-32), opens an unknown-name inquiry for each inbound first contact, and never links a message to a clinic without a staff-confirmed source identity |
-| `transform_bronze_to_silver` | After every successful `ingest_email` run, plus hourly at :30 (`SILVER_REFRESH_SCHEDULE`) | `build_silver` runs `dbt build` into `silver_build`. `publish_silver` swaps it in as `silver` and records the publication |
+| `ingest_calendar` | Hourly at :15 (`CALENDAR_SYNC_SCHEDULE`) | Asks the master for a Google Calendar scan and waits for it (SNX-72). The scan stores every version of each booking with an external attendee in `bronze.raw_calendar_events`, resolves each event through the Gmail identity of its Calendly invitee, and opens (or joins) a "Clinic name unknown" inquiry for an unknown one. Its own DAG, so a Gmail outage does not stop bookings |
+| `transform_bronze_to_silver` | After every successful `ingest_email` **or** `ingest_calendar` run, plus hourly at :30 (`SILVER_REFRESH_SCHEDULE`) | `build_silver` runs `dbt build` into `silver_build`. `publish_silver` swaps it in as `silver` and records the publication |
 
-Each DAG allows one active run at a time. The hourly silver run keeps spreadsheet imports and staff edits flowing into silver while Gmail is down. Both schedules are the contract's proposed defaults and still need team approval. The DAGs only orchestrate. The Gmail connector is a separate service, the [Google Workspace master](../data-ingestion/google-workspace/google-workspace-master-service/README.md): it holds the Google token and writes bronze, and Airflow calls its scan API without importing its code or seeing Google credentials.
+Each DAG allows one active run at a time. The hourly silver run keeps spreadsheet imports and staff edits flowing into silver while both ingestions are down. The schedules are proposed defaults and still need team approval. The DAGs only orchestrate. The Gmail and Calendar connector is a separate service, the [Google Workspace master](../data-ingestion/google-workspace/google-workspace-master-service/README.md): it holds the Google token and writes bronze, and Airflow calls its scan API without importing its code or seeing Google credentials.
 
 | Module (`include/solnexus_ingest/`) | Job |
 |---|---|
 | `core/runs.py` | Run status in `app.pipeline_runs`: `running` at task start, `retrying` / `failed` from task callbacks, `succeeded` with the work |
-| `core/orchestration.py` | Names the DAGs share: warehouse connection, the `GMAIL_BRONZE` dataset, the schedule timezone |
+| `core/orchestration.py` | Names the DAGs share: warehouse connection, the `GMAIL_BRONZE` and `CALENDAR_BRONZE` datasets, the schedule timezone |
+| `ingest_tasks.py` | The task body both ingest DAGs run: mark the run, scan on the master, record counts, fail at once when a person must act |
 | `master_scans.py` | Client for the master's scan API: start or adopt a scan, poll it, and turn the outcome into "retry later" or "needs an operator" |
 | `silver.py` | `dbt build` into `silver_build`, then the atomic schema swap and publication record |
 
 ## How a run works
+
+Both ingest DAGs run the same task body (`ingest_tasks.run_master_scan`); `ingest_email` is shown, and `ingest_calendar` differs only in its source (`google_calendar`), pipeline (`calendar_ingest`) and dataset (`CALENDAR_BRONZE`).
 
 1. `sync_gmail` marks the run `running` in `app.pipeline_runs`.
 2. It starts a scan: `POST /api/scans` with `requested_by = airflow:ingest_email:<run_id>`. Because the key is the run
@@ -32,8 +36,9 @@ Each DAG allows one active run at a time. The hourly silver run keeps spreadshee
    **Failed:** the master's `retryable` flag decides. True (quota, exhausted backoff, an interrupted scan) leaves it
    to Airflow's retries. False (revoked consent, admin policy, wrong account) fails at once with `AirflowFailException`.
 
-What a Gmail scan does inside the master (checkpoints, full and incremental sync, replay protection):
-[the master's README](../data-ingestion/google-workspace/google-workspace-master-service/README.md#how-a-gmail-scan-works).
+What a scan does inside the master (cursors, full and incremental sync, replay protection): the master's README for
+[Gmail](../data-ingestion/google-workspace/google-workspace-master-service/README.md#how-a-gmail-scan-works) and
+[Calendar](../data-ingestion/google-workspace/google-workspace-master-service/README.md#how-a-calendar-scan-works).
 
 ## Run it
 
@@ -46,6 +51,7 @@ What a Gmail scan does inside the master (checkpoints, full and incremental sync
 
    ```bash
    docker compose exec airflow-scheduler airflow dags unpause ingest_email
+   docker compose exec airflow-scheduler airflow dags unpause ingest_calendar
    docker compose exec airflow-scheduler airflow dags unpause transform_bronze_to_silver
    ```
 
@@ -53,6 +59,7 @@ What a Gmail scan does inside the master (checkpoints, full and incremental sync
 
    ```bash
    docker compose run --rm airflow-scheduler airflow dags test ingest_email
+   docker compose run --rm airflow-scheduler airflow dags test ingest_calendar
    docker compose run --rm airflow-scheduler airflow dags test transform_bronze_to_silver
    ```
 
@@ -67,6 +74,8 @@ The task's return value (shown in XCom and the log) is the master's `scan_id` pl
 | `GOOGLE_WORKSPACE_MASTER_URL` | `http://google-workspace-master:8000` (set in `compose.yaml`) | Airflow | Where the master is |
 | `GMAIL_LABEL_ID` | empty | the master | Gmail label ID that marks lead mail; applies to every scan. Empty means the whole mailbox |
 | `GMAIL_BACKFILL_QUERY` | `newer_than:30d` | the master | Gmail search that limits the first sync and any recovery resync |
+| `CALENDAR_SYNC_SCHEDULE` | `15 * * * *` | Airflow | When `ingest_calendar` runs, a quarter hour after Gmail |
+| `GOOGLE_INTERNAL_DOMAINS`, `GOOGLE_CALENDAR_ID`, `GOOGLE_CALENDAR_BACKFILL_DAYS` | account's domain locally, `primary`, `90` | the master | Who counts as internal, which calendar, how far back the first calendar sync reads ([details](../data-ingestion/google-workspace/google-workspace-master-service/README.md#configuration)) |
 
 The master's other settings: [its configuration table](../data-ingestion/google-workspace/google-workspace-master-service/README.md#configuration).
 

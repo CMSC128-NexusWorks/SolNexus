@@ -72,7 +72,7 @@ Rules that follow from this:
 | `app.import_row_decisions` | Staff decisions on possible-duplicate import rows: action, clinic, chosen name, actor, reason | Append-only |
 | `app.import_field_reviews`, `app.import_field_review_candidates` | Cross-sheet value conflicts and their staff decisions | Update to resolve |
 | `app.ingestion_checkpoints` | Each connector's resume cursor: Gmail's `historyId` per mailbox (`source_scope` empty), Calendar's sync token per calendar (`source_scope` = calendar ID) | Upsert, only in the transaction that stores the last page it covers. Deleting a row forces that mailbox's or calendar's next scan to run a full sync |
-| `app.pipeline_runs` | One Airflow run of `gmail_ingest` or `silver_publish`: status, attempt, counts, a redacted error summary | Updated in place across retries by the DAGs; `silver_publish` turns `succeeded` only in the transaction that swaps silver in |
+| `app.pipeline_runs` | One Airflow run of `gmail_ingest`, `calendar_ingest` or `silver_publish`: status, attempt, counts, a redacted error summary | Updated in place across retries by the DAGs; `silver_publish` turns `succeeded` only in the transaction that swaps silver in |
 | `app.ingestion_scans` | One scan the Google Workspace master runs for Airflow (Gmail or Calendar): status, mode, counts, an `error_code` Airflow maps to retry-or-alert, a redacted summary | Written by the master only. At most one queued or running scan per source and account, enforced by a partial unique index; finished/failed consistency enforced by CHECK constraints |
 | `app.pipeline_status` (view) | Latest run and last success per pipeline, one row each even before the first run | Read-only; `silver_publish.last_succeeded_data_as_of` is the contract's `published_at` |
 
