@@ -174,54 +174,7 @@ def _calendar_batch(conn, job, mapping, limit):
             calendar=row["source_calendar_id"],
             event=row["source_event_id"],
         )
-        # As for messages: a missing resolution is created for review first, then decided under the row lock.
-        conn.execute(
-            text(
-                """INSERT INTO app.calendar_event_resolutions
-          (source_account_id,source_calendar_id,source_event_id,basis_raw_calendar_event_id,
-           resolution_status,review_reason)
-          VALUES (:account,:calendar,:event,:basis,'needs_review','unconfirmed_source_identity')
-          ON CONFLICT DO NOTHING"""
-            ),
-            dict(key, basis=row["basis"]),
-        )
-        previous = (
-            conn.execute(
-                text("""SELECT * FROM app.calendar_event_resolutions WHERE source_account_id=:account
-          AND source_calendar_id=:calendar AND source_event_id=:event FOR UPDATE"""),
-                key,
-            )
-            .mappings()
-            .one()
-        )
-        if not _should_link(previous, mapping):
-            continue
-        # The decision now rests on the version that names this person, so the basis follows it.
-        conn.execute(
-            text("""UPDATE app.calendar_event_resolutions SET clinic_id=:clinic,resolution_status='linked',
-          review_reason=NULL,basis_raw_calendar_event_id=:basis,resolved_by=:actor,resolved_at=now()
-          WHERE source_account_id=:account AND source_calendar_id=:calendar AND source_event_id=:event"""),
-            dict(key, clinic=mapping["clinic_id"], basis=row["basis"], actor=job["changed_by"]),
-        )
-        conn.execute(
-            text("""INSERT INTO app.calendar_event_resolution_events
-          (source_account_id,source_calendar_id,source_event_id,old_basis_raw_calendar_event_id,
-           new_basis_raw_calendar_event_id,mapping_id,old_clinic_id,new_clinic_id,old_status,new_status,
-           reason,changed_by)
-          VALUES (:account,:calendar,:event,:old_basis,:basis,:mapping,:old,:clinic,:old_status,'linked',
-                  :reason,:actor)"""),
-            dict(
-                key,
-                old_basis=previous["basis_raw_calendar_event_id"],
-                basis=row["basis"],
-                mapping=job["mapping_id"],
-                old=previous["clinic_id"],
-                clinic=mapping["clinic_id"],
-                old_status=previous["resolution_status"],
-                reason=REPLAY_REASON,
-                actor=job["changed_by"],
-            ),
-        )
+        link_event(conn, key, row["basis"], mapping, job["changed_by"], REPLAY_REASON)
     complete = len(rows) < limit
     last = rows[-1] if rows else None
     conn.execute(
@@ -238,6 +191,63 @@ def _calendar_batch(conn, job, mapping, limit):
             id=job["job_id"],
         ),
     )
+
+
+def link_event(conn, key, basis, mapping, actor, reason):
+    """Link one calendar event to the mapping's clinic, with an audit event; returns False when left as it was.
+
+    key is the event (account, calendar, event); basis the stored version naming the mapping's person, which the
+    decision now rests on. Shared by the replay job and the booking confirmation (app.leads.writes), so a booking is
+    linked by the same rules wherever it happens. A missing resolution is created for review first and then decided
+    under the row lock, which is race-safe against the master writing one at the same moment.
+    """
+    conn.execute(
+        text(
+            """INSERT INTO app.calendar_event_resolutions
+      (source_account_id,source_calendar_id,source_event_id,basis_raw_calendar_event_id,
+       resolution_status,review_reason)
+      VALUES (:account,:calendar,:event,:basis,'needs_review','unconfirmed_source_identity')
+      ON CONFLICT DO NOTHING"""
+        ),
+        dict(key, basis=basis),
+    )
+    previous = (
+        conn.execute(
+            text("""SELECT * FROM app.calendar_event_resolutions WHERE source_account_id=:account
+      AND source_calendar_id=:calendar AND source_event_id=:event FOR UPDATE"""),
+            key,
+        )
+        .mappings()
+        .one()
+    )
+    if not _should_link(previous, mapping):
+        return False
+    conn.execute(
+        text("""UPDATE app.calendar_event_resolutions SET clinic_id=:clinic,resolution_status='linked',
+      review_reason=NULL,basis_raw_calendar_event_id=:basis,resolved_by=:actor,resolved_at=now()
+      WHERE source_account_id=:account AND source_calendar_id=:calendar AND source_event_id=:event"""),
+        dict(key, clinic=mapping["clinic_id"], basis=basis, actor=actor),
+    )
+    conn.execute(
+        text("""INSERT INTO app.calendar_event_resolution_events
+      (source_account_id,source_calendar_id,source_event_id,old_basis_raw_calendar_event_id,
+       new_basis_raw_calendar_event_id,mapping_id,old_clinic_id,new_clinic_id,old_status,new_status,
+       reason,changed_by)
+      VALUES (:account,:calendar,:event,:old_basis,:basis,:mapping,:old,:clinic,:old_status,'linked',
+              :reason,:actor)"""),
+        dict(
+            key,
+            old_basis=previous["basis_raw_calendar_event_id"],
+            basis=basis,
+            mapping=mapping["mapping_id"],
+            old=previous["clinic_id"],
+            clinic=mapping["clinic_id"],
+            old_status=previous["resolution_status"],
+            reason=reason,
+            actor=actor,
+        ),
+    )
+    return True
 
 
 def _should_link(previous, mapping):
