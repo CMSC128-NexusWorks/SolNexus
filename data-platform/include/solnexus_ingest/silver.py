@@ -18,6 +18,10 @@ Builds and swaps also hold one PostgreSQL advisory lock (BUILD_LOCK_KEY), so two
 silver_build at once, even when an operator runs `airflow dags test` beside the scheduler, which
 max_active_runs does not cover. Manual dbt runs must use another schema (data-platform/README.md).
 
+"Now" in silver's rules (upcoming meetings, how long a lead has waited: SNX-73) is the build's snapshot time, the
+same data_as_of that becomes published_at, passed to dbt as the `as_of` variable. Every row of one publication
+then agrees with the published_at staff see.
+
 dbt owns only the silver tables (dbt_project.yml). Nothing outside silver may depend on them, because
 the swap drops the previous schema with CASCADE.
 """
@@ -97,8 +101,13 @@ def summarize_run_results(results: list[dict]) -> Counter[str]:
     return Counter(str(r.get("status")) for r in results)
 
 
-def run_dbt_build(project_dir: str, timeout_seconds: int = 1200) -> dict[str, int]:
-    """Run `dbt build` into BUILD_SCHEMA and return node counts by status, or raise DbtBuildError.
+def dbt_vars(as_of: datetime) -> dict[str, str]:
+    """The --vars of a silver build: where to build, and the snapshot time."""
+    return {"silver_schema": BUILD_SCHEMA, "as_of": as_of.isoformat()}
+
+
+def run_dbt_build(project_dir: str, as_of: datetime, timeout_seconds: int = 1200) -> dict[str, int]:
+    """Run `dbt build` into BUILD_SCHEMA as of the snapshot time; return node counts by status, or raise DbtBuildError.
 
     target/ and logs/ go to a temporary directory: the project directory is shared with developers,
     and two writers (a manual run and a scheduled one) must not mix their artifacts.
@@ -114,7 +123,7 @@ def run_dbt_build(project_dir: str, timeout_seconds: int = 1200) -> dict[str, in
             "--log-path",
             os.path.join(work, "logs"),
             "--vars",
-            json.dumps({"silver_schema": BUILD_SCHEMA}),
+            json.dumps(dbt_vars(as_of)),
             "--no-use-colors",
         ]
         log.info("running %s", " ".join(command))
@@ -185,10 +194,11 @@ def stamp_build(conn: Connection, airflow_run_id: str, data_as_of: datetime) -> 
     conn.commit()
 
 
-def build(conn: Connection, airflow_run_id: str, run_dbt: Callable[[], dict[str, int]]) -> dict[str, int]:
+def build(conn: Connection, airflow_run_id: str, run_dbt: Callable[[datetime], dict[str, int]]) -> dict[str, int]:
     """Rebuild silver_build from scratch with run_dbt and stamp it if it passed.
 
-    run_dbt is normally `lambda: run_dbt_build(project_dir)`; tests pass a fake. On any failure the
+    run_dbt receives the build's snapshot time and is normally `lambda as_of: run_dbt_build(project_dir, as_of)`;
+    tests pass a fake. On any failure the
     partial build is dropped before the error propagates, so it can never be published.
     """
     with conn.cursor() as cur:
@@ -208,7 +218,8 @@ def build(conn: Connection, airflow_run_id: str, run_dbt: Callable[[], dict[str,
                 cur.execute("SELECT now()")
                 data_as_of = cur.fetchone()[0]
             conn.commit()
-            counts = run_dbt()
+            # The same snapshot dbt evaluates "now" at, so silver's time rules agree with published_at.
+            counts = run_dbt(data_as_of)
             stamp_build(conn, airflow_run_id, data_as_of)
         except BaseException:
             try:

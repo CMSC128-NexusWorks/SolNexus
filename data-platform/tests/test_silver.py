@@ -26,6 +26,7 @@ from solnexus_ingest.silver import (
     build,
     publish,
     reset_build_schema,
+    dbt_vars,
     stamp_build,
     summarize_run_results,
 )
@@ -131,7 +132,7 @@ def test_tables_replaced_after_the_stamp_are_not_published(db, live_silver, run_
 
 
 def test_failed_build_is_dropped_and_its_error_kept(db, run_id):
-    def failing_dbt():
+    def failing_dbt(_as_of):
         make_schema(db, BUILD_SCHEMA, "half-built")
         raise DbtBuildError(returncode=1, failed_nodes=["test.solnexus.t0"], tests_only=True)
 
@@ -142,7 +143,7 @@ def test_failed_build_is_dropped_and_its_error_kept(db, run_id):
 
 
 def test_passing_build_is_stamped_for_its_run(db, live_silver, run_id):
-    counts = build(db, run_id, lambda: make_schema(db, BUILD_SCHEMA, "built") or {"pass": 3})
+    counts = build(db, run_id, lambda _as_of: make_schema(db, BUILD_SCHEMA, "built") or {"pass": 3})
 
     assert counts == {"pass": 3}
     publish(db, run_id, counts, attempt=1)
@@ -229,7 +230,7 @@ def other_session_holding_the_build_lock(db):
 
 def test_build_refuses_to_start_while_another_holds_the_lock(db, run_id, other_session_holding_the_build_lock):
     with pytest.raises(BuildInProgressError):
-        build(db, run_id, lambda: pytest.fail("dbt must not run"))
+        build(db, run_id, lambda _as_of: pytest.fail("dbt must not run"))
 
 
 def test_publish_waits_for_the_lock_and_then_gives_up_untouched(
@@ -245,7 +246,7 @@ def test_publish_waits_for_the_lock_and_then_gives_up_untouched(
 
 
 def test_build_releases_the_lock_when_done(db, run_id):
-    build(db, run_id, lambda: make_schema(db, BUILD_SCHEMA, "built") or {})
+    build(db, run_id, lambda _as_of: make_schema(db, BUILD_SCHEMA, "built") or {})
 
     other = psycopg2.connect(os.environ["SOLNEXUS_TEST_DATABASE_URL"])
     try:
@@ -274,7 +275,7 @@ def test_publication_records_the_build_snapshot_time_not_the_swap_time(db, live_
 
 def test_build_stamps_a_snapshot_taken_before_dbt_ran(db, live_silver, run_id):
     before = execute(db, "SELECT now()")[0][0]
-    build(db, run_id, lambda: make_schema(db, BUILD_SCHEMA, "built") or {})
+    build(db, run_id, lambda _as_of: make_schema(db, BUILD_SCHEMA, "built") or {})
     publish(db, run_id, {}, attempt=1)
 
     data_as_of = execute(
@@ -283,3 +284,21 @@ def test_build_stamps_a_snapshot_taken_before_dbt_ran(db, live_silver, run_id):
         (SILVER_PUBLISH,),
     )[0][0]
     assert before <= data_as_of
+
+def test_dbt_evaluates_now_at_the_snapshot_the_publication_records(db, live_silver, run_id):
+    # silver's time rules (upcoming meeting, how long a lead waited) must use the published_at staff see.
+    given = []
+    build(db, run_id, lambda as_of: given.append(as_of) or make_schema(db, BUILD_SCHEMA, "built") or {})
+    publish(db, run_id, {}, attempt=1)
+
+    data_as_of = execute(
+        db,
+        "SELECT data_as_of FROM app.pipeline_runs WHERE pipeline = %s AND airflow_run_id = %s",
+        (SILVER_PUBLISH, run_id),
+    )[0][0]
+    assert given == [data_as_of]
+
+
+def test_dbt_vars_carry_the_build_schema_and_snapshot_time():
+    assert dbt_vars(SNAPSHOT) == {"silver_schema": BUILD_SCHEMA, "as_of": "2026-10-30T02:00:00+00:00"}
+

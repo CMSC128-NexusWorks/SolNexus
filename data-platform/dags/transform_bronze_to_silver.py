@@ -69,7 +69,7 @@ def transform_bronze_to_silver():
                 # no publish may swap in, so skip (publish_silver is skipped with it).
                 raise AirflowSkipException("this run already published silver")
             mark_running(conn, SILVER_PUBLISH, context["dag"].dag_id, context["run_id"], context["ti"].try_number)
-            return build(conn, context["run_id"], lambda: run_dbt_build(DBT_PROJECT_DIR))
+            return build(conn, context["run_id"], lambda as_of: run_dbt_build(DBT_PROJECT_DIR, as_of))
         except DbtBuildError as exc:
             if exc.tests_only:
                 # The data broke a silver contract test. Retrying rebuilds the same data, so fail now
