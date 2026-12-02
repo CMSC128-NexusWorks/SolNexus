@@ -71,7 +71,7 @@ export interface PipelineStatus extends Publication {
   is_stale: boolean;
   stale_after_minutes: number;
   pipelines: {
-    pipeline: "gmail_ingest" | "silver_publish";
+    pipeline: "gmail_ingest" | "calendar_ingest" | "silver_publish";
     last_run_status: PipelineStatus["last_run_status"];
     last_run_started_at: string | null;
     last_run_finished_at: string | null;

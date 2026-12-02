@@ -35,6 +35,7 @@ from psycopg2.extras import Json
 log = logging.getLogger(__name__)
 
 GMAIL_INGEST = "gmail_ingest"
+CALENDAR_INGEST = "calendar_ingest"
 SILVER_PUBLISH = "silver_publish"
 
 ERROR_SUMMARY_MAX = 300

@@ -185,7 +185,16 @@ export const handlers = [
       last_run_status: status,
       is_stale: scenario === "pipeline-stale",
       stale_after_minutes: 120,
+      // Every pipeline the API lists (one row each, even before a first run): both ingests, then the publish.
       pipelines: [
+        ...(["calendar_ingest", "gmail_ingest"] as const).map((pipeline) => ({
+          pipeline,
+          last_run_status: "succeeded" as const,
+          last_run_started_at: published,
+          last_run_finished_at: published,
+          last_succeeded_at: published,
+          last_succeeded_data_as_of: null,
+        })),
         {
           pipeline: "silver_publish",
           last_run_status: status,
