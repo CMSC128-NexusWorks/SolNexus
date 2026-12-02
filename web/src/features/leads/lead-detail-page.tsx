@@ -4,9 +4,13 @@ import { Button } from "@/components/ui/button";
 import { DataState } from "./data-state";
 import { LeadTable } from "./lead-table";
 import { ConfirmClinic } from "./confirm-clinic";
+import { ConfirmFromBooking } from "./confirm-from-booking";
 import { MeetingsList } from "./meetings-list";
 
-/** History paginates separately and retains the originating list's filters. Meetings (SNX-75) share the panel. */
+/**
+ * History paginates separately and retains the originating list's filters. Meetings (SNX-75) sit in the same history
+ * panel. A booking inquiry is confirmed from its booking; the email-reply confirmation stays available for it too.
+ */
 export function LeadDetailPage() {
   const { clinicId = "" } = useParams();
   const location = useLocation();
@@ -20,8 +24,15 @@ export function LeadDetailPage() {
         ← Back to leads
       </Link>
       <h1 className="text-3xl font-semibold">
-        {lead.data?.clinic_name ?? (lead.data ? "Clinic name unknown" : "Lead detail")}
+        {lead.data?.clinic_name ??
+          lead.data?.proposed_clinic_name ??
+          (lead.data ? "Clinic name unknown" : "Lead detail")}
       </h1>
+      {lead.data && !lead.data.clinic_name && lead.data.proposed_clinic_name && (
+        <p className="text-muted-foreground">
+          Proposed by the booking form · clinic name not confirmed yet
+        </p>
+      )}
       <DataState pending={lead.isPending} error={lead.error} retry={() => void lead.refetch()} />
       {lead.data && <LeadTable rows={[lead.data]} empty="Lead not found." />}
       {clinicId && <MeetingsList leadId={clinicId} />}
@@ -67,7 +78,16 @@ export function LeadDetailPage() {
           </Button>
         )}
       </section>
-      {lead.data?.record_type === "inquiry" && (
+      {lead.data?.record_type === "inquiry" && lead.data.proposed_clinic_name && (
+        <>
+          <ConfirmFromBooking row={lead.data} />
+          <details className="rounded border p-4">
+            <summary>Or confirm from a reviewed email reply</summary>
+            <ConfirmClinic row={lead.data} messages={messages} />
+          </details>
+        </>
+      )}
+      {lead.data?.record_type === "inquiry" && !lead.data.proposed_clinic_name && (
         <ConfirmClinic row={lead.data} messages={messages} />
       )}
     </div>
