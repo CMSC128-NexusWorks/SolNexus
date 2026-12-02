@@ -124,6 +124,7 @@ Sessions are server-side: they expire after 8 hours without an API request or 7 
 | `POST /api/v1/imports/field-reviews/{review_id}/resolve` | `value` (null leaves the field empty), `reason`, `clinic_version` from the review | `200` resolved review; field updated as an audited row edit; already resolved or clinic changed since (`version_conflict`) `409` |
 | `GET /api/v1/leads` | `status`, `q`, `limit`, `cursor` | `200` All leads page including open inquiries and publication metadata |
 | `GET /api/v1/leads/due` | Optional business date for test/operator use; ordinary users get today | `200` due rows and publication metadata |
+| `GET /api/v1/leads/suggested` | `limit`, `cursor` | `200` leads with a suggested follow-up, in the rules' order, with publication metadata ([lead follow-up contract](lead-follow-up-v1.md#api-and-dashboard)) |
 | `GET /api/v1/leads/{clinic_id}/history` | `limit`, `cursor` | `200` linked interactions ordered by event time |
 | `GET /api/v1/leads/{lead_id}/meetings` | `limit`, `cursor` | `200` live-linked meetings, upcoming first then past, with publication metadata ([calendar contract](google-calendar-v1.md#api-and-dashboard)) |
 | `GET /api/v1/messages/review` | `reason`, `limit`, `cursor` | `200` unresolved messages with candidate evidence for authorized staff |

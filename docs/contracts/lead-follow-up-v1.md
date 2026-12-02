@@ -85,6 +85,28 @@ Defaults are proposals until SolTech answers:
 
 `prospect_quiet_after_days` must be smaller than `suggest_close_after_days`; the build fails otherwise.
 
+## API and dashboard
+
+Lead rows carry `intent`, `waiting_on` and `suggested_action` as of `published_at`
+([calendar contract, API and dashboard](google-calendar-v1.md#api-and-dashboard)). **`GET /api/v1/leads/suggested`**
+(`limit` 1 to 100, `cursor`, publication metadata, the lead-row shape) lists the leads with a suggested action, in the
+rules' order (`demo_upcoming` first, `prospect_quiet` last), then by clinic name: the dashboard's **Suggested
+follow-ups** view, next to Due today (SNX-75).
+
+Accepting a suggestion is an ordinary audited row edit (`PATCH /clinics/{id}` or `/inquiries/{id}`) that staff review
+before saving. The dashboard proposes:
+
+| Suggestion | Proposed edit |
+|---|---|
+| `demo_upcoming` | Status `awaiting_demo`; next-action date = the demo's date (Asia/Manila) |
+| `demo_follow_up` | Status `follow_up_needed`; next-action date = today |
+| `reply_owed` | Next-action date = today |
+| `suggest_close` | Status `closed` |
+| `prospect_quiet` | Status `follow_up_needed`; next-action date = today |
+
+Only values that differ from the row are sent, with the reason "Accepted suggested follow-up: <suggestion>". The
+suggestion itself changes only when the evidence does, at the next silver publication.
+
 ## Out of scope for v1
 
 - Demo attendance (whether a demo actually happened). A meeting that has started counts as held; a no-show is a
