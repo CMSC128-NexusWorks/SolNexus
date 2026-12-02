@@ -7,6 +7,12 @@
 -- Check 2 guards against a stale resolution: after staff revoke or correct a mapping, the
 -- resolution job re-checks messages in batches, and until it does, the old 'linked' row must
 -- not keep the message in the wrong clinic's history.
+--
+-- inquiry_id (SNX-73, lead follow-up contract) is set when the message is NOT linked to a clinic and an OPEN
+-- inquiry has the message's exact (source_channel, source_account_id, external_participant_id). That is how an
+-- inquiry's conversation is found: inquiry messages never link to a clinic (there is none yet). When staff
+-- confirm the inquiry, it closes and the new mapping links the same messages to the clinic, so a message never
+-- counts toward both.
 
 with messages as (
     select * from {{ ref('stg_bronze__raw_messages') }}
@@ -14,6 +20,13 @@ with messages as (
 
 resolutions as (
     select * from {{ ref('stg_app__message_resolutions') }}
+),
+
+open_inquiries as (
+    -- At most one open inquiry per identity key (partial unique index), so joining on the key cannot duplicate a
+    -- message row. An inquiry without a participant (incomplete identity) has no key to match.
+    select * from {{ ref('stg_app__lead_inquiries') }}
+    where state = 'open' and external_participant_id is not null
 ),
 
 active_mappings as (
@@ -39,6 +52,7 @@ joined as (
         r.review_reason,
         r.clinic_id as resolved_clinic_id,
         am.mapping_id as active_mapping_id,
+        oi.inquiry_id as open_inquiry_id,
         -- Both checks pass only when the active mapping names the clinic the resolution chose.
         (r.resolution_status = 'linked' and am.clinic_id = r.clinic_id) is true as is_linked
     from messages as m
@@ -49,6 +63,10 @@ joined as (
         on  am.source_channel = m.source_channel
         and am.source_account_id = m.source_account_id
         and am.external_participant_id = m.external_participant_id
+    left join open_inquiries as oi
+        on  oi.source_channel = m.source_channel
+        and oi.source_account_id = m.source_account_id
+        and oi.external_participant_id = m.external_participant_id
 )
 
 select
@@ -68,6 +86,8 @@ select
     is_linked,
     case when is_linked then resolved_clinic_id end as clinic_id,
     case when is_linked then active_mapping_id end as mapping_id,
+    -- A clinic link wins: a message belongs to one lead at most.
+    case when not is_linked then open_inquiry_id end as inquiry_id,
     -- Baseline parser output (columns per docs/contracts/phase1-erd-schema-draft.md):
     -- suggestions only, never written back to app.clinics.
     -- Null until the rules get contract sign-off and ingestion fills parsed_payload with

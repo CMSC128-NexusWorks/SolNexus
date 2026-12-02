@@ -54,6 +54,15 @@ models:
               arguments:
                 to: source('app', 'clinic_source_identities')
                 field: mapping_id
+      - name: inquiry_id
+        description: >
+          The open inquiry with the message's exact identity key, when the message is not linked to a clinic
+          (lead follow-up contract). Never set together with clinic_id.
+        tests:
+          - relationships:
+              arguments:
+                to: source('app', 'lead_inquiries')
+                field: inquiry_id
       - name: topic
         description: Parser suggestion for the message topic. Null until baseline rules are approved.
       - name: derived_status_code

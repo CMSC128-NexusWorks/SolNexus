@@ -54,6 +54,15 @@ unit_tests:
               -- c: staff corrected the mapping to clinic c2; the old resolution still says c1
               ('40000000-0000-4000-8000-0000000000b3', 'c@example.test', '10000000-0000-4000-8000-0000000000c2', null)
           ) as x(mapping_id, participant, clinic_id, revoked_at)
+      - input: ref('stg_app__lead_inquiries')
+        format: sql
+        rows: |
+          select null::uuid as inquiry_id, null::text as source_channel, null::text as source_account_id,
+                 null::text as external_participant_id, null::text as clinic_name_state, null::text as contact_person,
+                 null::text as contact_number, null::text as email, null::text as status_code,
+                 null::date as next_action_date, null::text as next_step, null::text as calling_notes,
+                 null::text as state, null::int as version
+          where false
     expect:
       rows:
         - {raw_message_id: '30000000-0000-4000-8000-0000000000a1', is_linked: true,  resolution_status: linked,       clinic_id: '10000000-0000-4000-8000-0000000000c1', mapping_id: '40000000-0000-4000-8000-0000000000b1'}
@@ -62,6 +71,66 @@ unit_tests:
         - {raw_message_id: '30000000-0000-4000-8000-0000000000a4', is_linked: false, resolution_status: linked,       clinic_id: null, mapping_id: null}
         - {raw_message_id: '30000000-0000-4000-8000-0000000000a5', is_linked: false, resolution_status: null,         clinic_id: null, mapping_id: null}
         - {raw_message_id: '30000000-0000-4000-8000-0000000000a6', is_linked: false, resolution_status: needs_review, clinic_id: null, mapping_id: null}
+
+  - name: interactions_attach_unlinked_mail_to_its_open_inquiry
+    description: >
+      An unlinked message belongs to the open inquiry with its exact identity key, inbound or outbound; a closed
+      inquiry, another account and another channel's key do not match; a message linked to a clinic is never also
+      an inquiry's.
+    model: interactions
+    given:
+      - input: ref('stg_bronze__raw_messages')
+        format: sql
+        rows: |
+          select m.raw_message_id::uuid, 'gmail'::text as source_channel, m.account::text as source_account_id,
+                 m.msg::text as source_message_id, null::text as source_thread_id,
+                 m.participant::text as external_participant_id, m.direction::text,
+                 '2026-11-18 02:00:00+00'::timestamptz as source_event_at,
+                 '2026-11-18 02:05:00+00'::timestamptz as ingested_at
+          from (values
+              ('31000000-0000-4000-8000-0000000000a1', 'test-mailbox',  'm-ask',      'new@example.test',    'inbound'),
+              ('31000000-0000-4000-8000-0000000000a2', 'test-mailbox',  'm-answer',   'new@example.test',    'outbound'),
+              ('31000000-0000-4000-8000-0000000000a3', 'test-mailbox',  'm-closed',   'closed@example.test', 'inbound'),
+              ('31000000-0000-4000-8000-0000000000a4', 'other-mailbox', 'm-other',    'new@example.test',    'inbound'),
+              ('31000000-0000-4000-8000-0000000000a5', 'test-mailbox',  'm-clinic',   'known@example.test',  'inbound')
+          ) as m(raw_message_id, account, msg, participant, direction)
+      - input: ref('stg_app__message_resolutions')
+        format: sql
+        rows: |
+          select r.raw_message_id::uuid, r.status::text as resolution_status, r.clinic_id::uuid,
+                 r.reason::text as review_reason
+          from (values
+              ('31000000-0000-4000-8000-0000000000a1', 'needs_review', null, 'no_match'),
+              ('31000000-0000-4000-8000-0000000000a2', 'needs_review', null, 'no_match'),
+              ('31000000-0000-4000-8000-0000000000a5', 'linked', '10000000-0000-4000-8000-0000000000c1', null)
+          ) as r(raw_message_id, status, clinic_id, reason)
+      - input: ref('stg_app__clinic_source_identities')
+        format: sql
+        rows: |
+          select '41000000-0000-4000-8000-0000000000b1'::uuid as mapping_id, 'gmail'::text as source_channel,
+                 'test-mailbox'::text as source_account_id, 'known@example.test'::text as external_participant_id,
+                 '10000000-0000-4000-8000-0000000000c1'::uuid as clinic_id, true as is_active
+      - input: ref('stg_app__lead_inquiries')
+        format: sql
+        rows: |
+          select i.inquiry_id::uuid, 'gmail'::text as source_channel, 'test-mailbox'::text as source_account_id,
+                 i.participant::text as external_participant_id, 'unknown'::text as clinic_name_state,
+                 null::text as contact_person, null::text as contact_number, i.participant::text as email,
+                 null::text as status_code, null::date as next_action_date, null::text as next_step,
+                 null::text as calling_notes, i.state::text, 1 as version
+          from (values
+              ('71000000-0000-4000-8000-0000000000d1', 'new@example.test',    'open'),
+              ('71000000-0000-4000-8000-0000000000d2', 'closed@example.test', 'closed'),
+              -- a stale open inquiry for a person already mapped to a clinic: the clinic link wins
+              ('71000000-0000-4000-8000-0000000000d3', 'known@example.test',  'open')
+          ) as i(inquiry_id, participant, state)
+    expect:
+      rows:
+        - {raw_message_id: '31000000-0000-4000-8000-0000000000a1', clinic_id: null,                                   inquiry_id: '71000000-0000-4000-8000-0000000000d1'}
+        - {raw_message_id: '31000000-0000-4000-8000-0000000000a2', clinic_id: null,                                   inquiry_id: '71000000-0000-4000-8000-0000000000d1'}
+        - {raw_message_id: '31000000-0000-4000-8000-0000000000a3', clinic_id: null,                                   inquiry_id: null}
+        - {raw_message_id: '31000000-0000-4000-8000-0000000000a4', clinic_id: null,                                   inquiry_id: null}
+        - {raw_message_id: '31000000-0000-4000-8000-0000000000a5', clinic_id: '10000000-0000-4000-8000-0000000000c1', inquiry_id: null}
 
   - name: leads_project_clinics_and_open_inquiries
     description: >
