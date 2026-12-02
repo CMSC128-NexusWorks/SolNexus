@@ -1,10 +1,10 @@
 """FR-21 transactions: row locks, expected versions, and append-only audit evidence."""
 
 import json
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from app.errors import ApiError
 from .repository import FIELDS, INQUIRY_FIELDS, detail
-from .replay import process_batch
+from .replay import COMPETING_REASONS, link_event, process_batch
 
 
 def lock_row(conn, kind, identity, version):
@@ -31,14 +31,19 @@ def lock_row(conn, kind, identity, version):
     return dict(row), table, key
 
 
-def audit(conn, kind, identity, field, old, new, actor, reason=None, evidence=None):
-    """JSON null preserves explicit clears; audit and row update share the request transaction."""
+def audit(conn, kind, identity, field, old, new, actor, reason=None, evidence=None, bookings=None):
+    """JSON null preserves explicit clears; audit and row update share the request transaction.
+
+    evidence: supporting bronze message IDs; bookings: supporting bronze calendar versions (SNX-74). A confirmation
+    cites one kind only (migration 0032 enforces it).
+    """
     target = "clinic_id" if kind == "clinic" else "inquiry_id"
     conn.execute(
         text(
             f"""INSERT INTO app.clinic_field_events
-      ({target}, field_name, old_value, new_value, changed_by, reason, evidence_message_ids)
-      VALUES (:id,:field,CAST(:old AS jsonb),CAST(:new AS jsonb),:actor,:reason,:evidence)"""
+      ({target}, field_name, old_value, new_value, changed_by, reason, evidence_message_ids,
+       evidence_calendar_event_ids)
+      VALUES (:id,:field,CAST(:old AS jsonb),CAST(:new AS jsonb),:actor,:reason,:evidence,:bookings)"""
         ),
         dict(
             id=identity,
@@ -48,6 +53,7 @@ def audit(conn, kind, identity, field, old, new, actor, reason=None, evidence=No
             actor=actor,
             reason=reason,
             evidence=evidence,
+            bookings=bookings,
         ),
     )
 
@@ -129,9 +135,11 @@ def edit(conn, kind, identity, body, actor):
 
 
 def confirm(conn, identity, body, actor):
-    """Require reviewed exact-source question/reply evidence before creating a durable identity link.
+    """Require reviewed exact-source evidence before creating a durable identity link.
 
-    The request transaction owns the inquiry lock, mapping decision, field/status evidence and
+    The evidence is either SolTech's question and the lead's later reply, or (SNX-74) the stored demo booking whose
+    form names the clinic: the prospect's own answer plays the reply's role (google-calendar-v1.md). Staff may
+    correct the proposed name; the reason is required either way. The request transaction owns the inquiry lock, mapping decision, field/status evidence and
     resumable replay job. Any stale version or competing evidence rolls all of them back.
     """
     inquiry, _, _ = lock_row(conn, "inquiry", identity, body.version)
@@ -151,36 +159,20 @@ def confirm(conn, identity, body, actor):
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
         {"key": json.dumps(source, sort_keys=True)},
     )
-    messages = (
-        conn.execute(
-            text("""SELECT * FROM bronze.raw_messages
-      WHERE raw_message_id IN (:question,:reply)"""),
-            dict(question=body.question_message_id, reply=body.reply_message_id),
-        )
-        .mappings()
-        .all()
-    )
-    by_id = {r["raw_message_id"]: r for r in messages}
-    question, reply = by_id.get(body.question_message_id), by_id.get(
-        body.reply_message_id
-    )
-    if (
-        not question
-        or not reply
-        or question["direction"] != "outbound"
-        or reply["direction"] != "inbound"
-        or any(m[k] != source[k] for m in messages for k in source)
-        or question["raw_message_id"] == reply["raw_message_id"]
-        or reply["raw_message_id"] == inquiry["origin_raw_message_id"]
-        or not question["source_event_at"]
-        or not reply["source_event_at"]
-        or reply["source_event_at"] <= question["source_event_at"]
-    ):
+    messages, booking = [], None
+    if body.booking_event_id and not (body.question_message_id or body.reply_message_id):
+        booking = _booking_evidence(conn, body.booking_event_id, source, body.clinic_id)
+    elif body.question_message_id and body.reply_message_id and not body.booking_event_id:
+        messages = _message_evidence(conn, body, inquiry, source)
+    else:
         raise ApiError(
             422,
             "invalid_evidence",
-            "Select an outbound question and a later inbound reply for this source identity",
+            "Give either a question and reply, or a booking, as evidence",
         )
+    # What the audit events cite: the reviewed messages, or the booking version (never both).
+    evidence = [body.question_message_id, body.reply_message_id] if messages else None
+    bookings = [body.booking_event_id] if booking else None
     active = conn.execute(
         text("""SELECT clinic_id FROM app.clinic_source_identities WHERE
       source_channel=:source_channel AND source_account_id=:source_account_id
@@ -247,7 +239,8 @@ def confirm(conn, identity, body, actor):
                     value,
                     actor,
                     body.reason,
-                    [body.question_message_id, body.reply_message_id],
+                    evidence,
+                    bookings,
                 )
         status_event(
             conn,
@@ -276,7 +269,8 @@ def confirm(conn, identity, body, actor):
         name,
         actor,
         body.reason,
-        [body.question_message_id, body.reply_message_id],
+        evidence,
+        bookings,
     )
     conn.execute(
         text(
@@ -325,12 +319,26 @@ def confirm(conn, identity, body, actor):
                 actor=actor,
             ),
         )
-    mapping_id = conn.execute(
-        text("""SELECT mapping_id FROM app.clinic_source_identities
+    mapping = (
+        conn.execute(
+            text("""SELECT * FROM app.clinic_source_identities
       WHERE source_channel=:source_channel AND source_account_id=:source_account_id
       AND external_participant_id=:external_participant_id AND revoked_at IS NULL"""),
-        source,
-    ).scalar_one()
+            source,
+        )
+        .mappings()
+        .one()
+    )
+    mapping_id = mapping["mapping_id"]
+    if booking:
+        # The reviewed booking is linked synchronously, as the reviewed messages are; the person's other bookings
+        # and messages follow through the replay job below.
+        key = dict(
+            account=booking["source_account_id"],
+            calendar=booking["source_calendar_id"],
+            event=booking["source_event_id"],
+        )
+        link_event(conn, key, booking["raw_calendar_event_id"], mapping, actor, body.reason)
     job = conn.execute(
         text("""INSERT INTO app.identity_replay_jobs(mapping_id,changed_by)
       VALUES (:mapping,:actor) RETURNING job_id"""),
@@ -339,3 +347,87 @@ def confirm(conn, identity, body, actor):
     # Small histories finish immediately; large histories remain durable, bounded worker jobs.
     process_batch(conn, job)
     return dict(detail(conn, clinic), reevaluation_job_id=job)
+
+
+def _message_evidence(conn, body, inquiry, source):
+    """SolTech's outbound question and the lead's later inbound reply, both on this exact source identity."""
+    messages = (
+        conn.execute(
+            text("""SELECT * FROM bronze.raw_messages
+      WHERE raw_message_id IN (:question,:reply)"""),
+            dict(question=body.question_message_id, reply=body.reply_message_id),
+        )
+        .mappings()
+        .all()
+    )
+    by_id = {r["raw_message_id"]: r for r in messages}
+    question, reply = by_id.get(body.question_message_id), by_id.get(
+        body.reply_message_id
+    )
+    if (
+        not question
+        or not reply
+        or question["direction"] != "outbound"
+        or reply["direction"] != "inbound"
+        or any(m[k] != source[k] for m in messages for k in source)
+        or question["raw_message_id"] == reply["raw_message_id"]
+        or reply["raw_message_id"] == inquiry["origin_raw_message_id"]
+        or not question["source_event_at"]
+        or not reply["source_event_at"]
+        or reply["source_event_at"] <= question["source_event_at"]
+    ):
+        raise ApiError(
+            422,
+            "invalid_evidence",
+            "Select an outbound question and a later inbound reply for this source identity",
+        )
+    return messages
+
+
+def _booking_evidence(conn, booking_event_id, source, clinic_id):
+    """The stored booking version whose form names the clinic: it must be this inquiry's invitee's, on its account.
+
+    A calendar event resolves through the Gmail identity key of the same account (identity contract, FR-22), so only
+    a gmail inquiry can be confirmed by a booking. The booking's own resolution must not hold competing evidence.
+    """
+    booking = (
+        conn.execute(
+            text("""SELECT raw_calendar_event_id, source_account_id, source_calendar_id, source_event_id,
+      external_participant_id, nullif(btrim(parsed_payload->'calendly'->>'clinic_name'), '') AS form_clinic_name
+      FROM bronze.raw_calendar_events WHERE raw_calendar_event_id=:id"""),
+            {"id": booking_event_id},
+        )
+        .mappings()
+        .first()
+    )
+    if (
+        not booking
+        or source["source_channel"] != "gmail"
+        or booking["source_account_id"] != source["source_account_id"]
+        or booking["external_participant_id"] != source["external_participant_id"]
+        or not booking["form_clinic_name"]
+    ):
+        raise ApiError(
+            422,
+            "invalid_evidence",
+            "Select a booking by this inquiry's invitee whose form names a clinic",
+        )
+    competing = conn.execute(
+        text("""SELECT 1 FROM app.calendar_event_resolutions WHERE source_account_id=:account
+      AND source_calendar_id=:calendar AND source_event_id=:event
+      AND (review_reason IN :reasons OR (clinic_id IS NOT NULL AND clinic_id IS DISTINCT FROM :clinic))""").bindparams(bindparam("reasons", expanding=True)),
+        dict(
+            account=booking["source_account_id"],
+            calendar=booking["source_calendar_id"],
+            event=booking["source_event_id"],
+            reasons=list(COMPETING_REASONS),
+            clinic=clinic_id,
+        ),
+    ).first()
+    if competing:
+        raise ApiError(
+            409,
+            "identity_conflict",
+            "Resolve competing booking evidence before confirming",
+        )
+    return dict(booking)

@@ -45,13 +45,19 @@ class RowEdit(BaseModel):
 
 
 class Confirmation(BaseModel):
-    """Two distinct persisted messages are mandatory; initial contact alone cannot confirm."""
+    """Staff-reviewed evidence is mandatory; an initial contact alone cannot confirm.
+
+    Exactly one kind of evidence (checked by app.leads.writes.confirm, which answers invalid_evidence): two distinct
+    persisted messages, SolTech's question and the lead's later reply; or, for an inquiry opened by a demo booking,
+    the stored booking version whose form names the clinic (SNX-74, google-calendar-v1.md "API and dashboard").
+    """
 
     model_config = ConfigDict(extra="forbid", str_max_length=MAX_TEXT_LENGTH)
     version: int = Field(ge=1)
     clinic_name: str = Field(min_length=1, max_length=300)
-    question_message_id: UUID
-    reply_message_id: UUID
+    question_message_id: UUID | None = None
+    reply_message_id: UUID | None = None
+    booking_event_id: UUID | None = None
     clinic_id: UUID | None = None
     confirm_source_mapping: Literal[True]
     reason: str = Field(min_length=1)
