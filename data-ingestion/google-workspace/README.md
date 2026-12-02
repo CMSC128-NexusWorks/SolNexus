@@ -9,10 +9,10 @@ Google, a mock of Google for local runs and tests, and the contracts between the
 
 | Folder | What it is | Status |
 |---|---|---|
-| [`google-workspace-master-service/`](google-workspace-master-service/README.md) | Talks to Google: fetch, parse, store to bronze, keep each source's sync cursor. Serves the scan API Airflow calls | Gmail and Calendar scans over HTTP (SNX-70, SNX-72) |
+| [`google-workspace-master-service/`](google-workspace-master-service/README.md) | Talks to Google: fetch, parse, store to bronze, keep each source's sync cursor. Serves the scan API Airflow calls | Gmail and Calendar scans over HTTP (SNX-70, SNX-72); Gmail selection (SNX-77) |
 | [`google-workspace-mock-server/`](google-workspace-mock-server/README.md) | A fake Gmail and Calendar API that behaves like Google (paths, shapes, errors, OAuth), seeded with synthetic data, with runtime controls and fault injection | Built (SNX-69) |
 | `contracts/` | Machine-readable contracts. [`master-api.openapi.json`](contracts/master-api.openapi.json): the scan API, generated from the code and checked by a test | Scan API (SNX-70) |
-| `contract-tests/` | Integration tests against the running mock and a throwaway Postgres: the master's code in-process, and its image over HTTP | Gmail and Calendar covered (SNX-69, SNX-70, SNX-72) |
+| `contract-tests/` | Integration tests against the running mock and a throwaway Postgres: the master's code in-process, and its image over HTTP | Gmail, Gmail selection and Calendar covered (SNX-69, SNX-70, SNX-72, SNX-77) |
 
 ## How it fits the rest of SolNexus
 

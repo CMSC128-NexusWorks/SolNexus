@@ -1,4 +1,4 @@
-# Google Workspace master (SNX-70, SNX-72)
+# Google Workspace master (SNX-70, SNX-72, SNX-77)
 
 The only part of SolNexus that talks to Google. It holds the OAuth token, reads Gmail and Google Calendar read-only,
 and writes what it reads to `bronze` plus each record's initial resolution in `app`. Airflow never imports this
@@ -62,11 +62,13 @@ exits with code 1 instead of starting half-configured. Secret values are never p
 | `GOOGLE_ACCOUNT_EMAIL` | required | The account the token belongs to. Every scan checks it; a different mailbox fails as `account_mismatch` |
 | `GOOGLE_GMAIL_API_ROOT` | `https://gmail.googleapis.com/gmail/v1/users/me` | Gmail's address. Strict: https on `googleapis.com` only |
 | `GOOGLE_CALENDAR_API_ROOT` | `https://www.googleapis.com/calendar/v3` | Calendar's address. Same rule |
-| `GOOGLE_INTERNAL_DOMAINS` | the account's domain locally; **required** outside `local`/`ci`/`dev` | SolTech's own email domains, comma-separated (subdomains included): calendar attendees there are not prospects. Never guessed in production, where a wrong value turns staff into leads or drops bookings |
+| `GOOGLE_INTERNAL_DOMAINS` | the account's domain locally; **required** outside `local`/`ci`/`dev` | SolTech's own email domains, comma-separated (subdomains included): calendar attendees and mail participants there are not prospects. Never guessed in production, where a wrong value turns staff into leads or drops bookings |
 | `GOOGLE_CALENDAR_ID` | `primary` | Which calendar a calendar scan reads |
 | `GOOGLE_CALENDAR_BACKFILL_DAYS` | `90` | Days back that the first (and any recovery) full calendar sync reads (1 to 3650) |
 | `GOOGLE_TOKEN_URI` | `https://oauth2.googleapis.com/token` | Google's token endpoint. Same rule. Passed to google-auth explicitly, because it ignores the `token_uri` inside token files |
-| `GMAIL_LABEL_ID` | empty | Gmail label ID that marks lead mail. Empty means the whole mailbox |
+| `GMAIL_LABEL_ID` | empty | Gmail label ID that marks lead mail. Set, only that label is read and selection is in label-only mode (rule 0 only). Empty means the whole mailbox, selected by the rules |
+| `GMAIL_EXCLUDED_SENDERS` | empty | Selection rule 7: comma-separated addresses (`billing@vendor.example.test`) or domains (`vendor.example.test`, subdomains included) whose mail is never client communication |
+| `GMAIL_INCLUDE_LABEL_ID` | empty | Selection rule 3: a Gmail label **ID** (e.g. `Label_12`) staff apply to include a message the rules would skip |
 | `GMAIL_BACKFILL_QUERY` | `newer_than:30d` | Gmail search that bounds the first full sync and any recovery resync |
 | `MASTER_DB_POOL_SIZE` | `5` | Most database connections held (1 to 50), and at least `MASTER_MAX_CONCURRENT_SCANS` + 2: each running scan holds one for its whole run, and polls and readiness need the rest. Connections open on first use; a caller waits up to 10 s for a free one |
 | `MASTER_MAX_CONCURRENT_SCANS` | `2` | Scans run at once across sources (1 to 4) |
@@ -138,9 +140,17 @@ Gmail and calendar scans of one account may run at the same time: the database a
 1. Check the token's account against `GOOGLE_ACCOUNT_EMAIL`, then read the mailbox's current `historyId`.
 2. **No checkpoint:** list messages matching `GMAIL_BACKFILL_QUERY`. **Checkpoint:** list only messages added since
    that `historyId`. If Gmail has expired it (about a week), run a full resync (`mode: full_resync`).
-3. For each page, skip IDs bronze already holds, fetch the rest (`format=raw`), skip drafts, spam, trash and chats,
-   and store the page in one transaction: bronze rows, initial resolution, and inquiries for unknown first contacts.
-4. The last page's transaction also saves the new checkpoint. A scan that fails midway leaves the old checkpoint,
+   A full sync lists every page first, then works **oldest first** (Gmail lists newest first), so a thread's first
+   message is decided before its replies.
+3. For each page, skip IDs bronze already holds and **select** the rest
+   ([Gmail selection contract](../../../docs/contracts/gmail-selection-v1.md)): fetch each one's metadata only
+   (`format=metadata`, labels and 8 headers), look up the page's known threads and people in two queries, and decide
+   with rules v1. Only an included message is downloaded (`format=raw`), recording its rule in
+   `parsed_payload.selection`.
+4. Store the page in one transaction: bronze rows, initial resolution, inquiries for unknown first contacts, and a
+   content-free row in `app.message_selection_skips` per skipped message. Counts add one key per rule
+   (`included_external_contact`, `skipped_automated`, ...).
+5. The last page's transaction also saves the new checkpoint. A scan that fails midway leaves the old checkpoint,
    so the next one re-lists from there and skips what was already stored (at-least-once fetch, exactly-once storage).
 
 | Module | Job |
@@ -153,9 +163,11 @@ Gmail and calendar scans of one account may run at the same time: the database a
 | `services/scan_runner.py` | Background scans on a bounded thread pool, error codes, crash recovery |
 | `services/google_api.py` | OAuth session, bounded backoff and error classes shared by every Google client |
 | `services/gmail_client.py` | Read-only Gmail REST calls |
-| `services/gmail_sync.py` | Full or incremental listing, page by page, checkpoint after the last page |
+| `services/gmail_sync.py` | Full (oldest first) or incremental listing, selection, page by page, checkpoint after the last page |
+| `services/gmail_selection.py` | Selection rules v1 as a pure function: metadata + settings + known facts → include or skip, with the rule |
+| `services/selection_lookup.py` | A page's known threads and known people, in two queries |
 | `services/gmail_parsing.py` | Gmail `format=raw` message → `MessageEnvelope` |
-| `services/message_store.py` | Bronze insert with replay protection, resolution, inquiry and checkpoint in one transaction per page |
+| `services/message_store.py` | Bronze insert with replay protection, resolution, inquiry, skip rows and checkpoint in one transaction per page |
 | `services/message_resolution.py` | Identity-contract rules for `linked` / `needs_review` and when to open an inquiry |
 | `services/checkpoints.py` | The cursor each source resumes from, in `app.ingestion_checkpoints` (per calendar for Calendar) |
 | `services/identity_lookup.py` | Staff-confirmed mappings and candidate clinics for one identity key, shared by both stores |
@@ -179,6 +191,8 @@ docker compose --profile test run --rm google-workspace-contract-tests    # the 
   HTTP, both against the mock Google, for Gmail and Calendar. They need the same database URL.
 - **Live** (not automated): three calendar behaviours can only be confirmed on the real account; the SNX-21 probe's
   `--calendar-check` measures them ([api/spikes/README.md](../../../api/spikes/README.md#calendar-live-check-snx-72)).
+  Whether Gmail applies its category labels (selection rule 6) is measured by `--category-check`
+  ([api/spikes/README.md](../../../api/spikes/README.md#gmail-category-live-check-snx-77)).
 
 ## Troubleshooting
 
@@ -195,6 +209,9 @@ docker compose --profile test run --rm google-workspace-contract-tests    # the 
 | Bookings are stored but `parsed_payload.calendly` lacks the clinic name | Calendly's description layout differs from the one the parser assumes | Run the probe's `--calendar-check`, then update `CALENDLY_FIELDS` in `services/calendar_parsing.py` and the mock's booking descriptions |
 | A calendar's data must be read again from scratch | e.g. after a parser fix | Delete its row in `app.ingestion_checkpoints` (`source_channel = 'google_calendar'`, `source_scope` = the calendar ID); the next scan is a full sync, and bronze keeps the versions it holds |
 | Scans left `running` after the master was killed | The process died mid-scan | The next start marks them `failed` with `interrupted` (retryable). The checkpoint was not advanced, so nothing is lost |
+| Messages a person expected in the dashboard are missing | Selection skipped them | `SELECT rule_code, count(*) FROM app.message_selection_skips GROUP BY 1` shows which rule. A sender to always include: apply `GMAIL_INCLUDE_LABEL_ID`'s label in Gmail (a Gmail filter can do it). A vendor wrongly included: add it to `GMAIL_EXCLUDED_SENDERS`. Rule changes are a new rules version ([contract](../../../docs/contracts/gmail-selection-v1.md#changing-the-rules-later)) |
+| Gmail contract tests fail on a local database: noise seed messages (`msg-004`, `msg-007`, ...) are found in bronze, or an included message has no `parsed_payload.selection` | The local `solnexus_ingest_test` stored the seed before selection existed. Bronze is append-only, and a stored message is never selected again | Drop and recreate that throwaway database, then migrate it ([data-platform/README.md](../../../data-platform/README.md#tests)). CI starts from an empty one every run |
+| The first contract-test run after `--build` changed the master or mock image errors at setup; running it again passes | Seen locally a few times during SNX-72 and SNX-77, never in CI or from cached images; the cause is not pinned down (most likely the rebuilt dependency container still starting) | Run the tests again. If it repeats, `docker compose --profile test rm -sf google-workspace-master-for-tests google-workspace-mock`, then run them again |
 | Contract tests fail `test_master_is_ready_against_the_test_database` | `docker compose run` reused a `google-workspace-master-for-tests` container that was started earlier with a different (or no) `SOLNEXUS_TEST_DATABASE_URL`: Compose does not recreate a running dependency | `docker compose --profile test rm -sf google-workspace-master-for-tests`, then run the contract tests again with the URL set |
 
 Logs and errors carry status codes, Google's reasons, scan IDs and counts. They never include tokens, addresses,

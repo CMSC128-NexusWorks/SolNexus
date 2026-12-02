@@ -66,20 +66,21 @@ What a scan does inside the master (cursors, full and incremental sync, replay p
    Use `airflow dags test`, not `airflow tasks test`. The latter runs the task with try number 0, which
    `app.pipeline_runs` rejects (`attempt` starts at 1), so the run can't be recorded.
 
-The task's return value (shown in XCom and the log) is the master's `scan_id` plus counts only: `mode`, `pages`, `inserted`, `already_stored`, `duplicate`, `discrepancy`, `quarantined`, `inquiries_opened`, `skipped_by_label`, `deleted_before_fetch`. The `scan_id` finds the same scan in `app.ingestion_scans` and in the master's log.
+The task's return value (shown in XCom and the log) is the master's `scan_id` plus counts only: `mode`, `pages`, `inserted`, `already_stored`, `duplicate`, `discrepancy`, `quarantined`, `inquiries_opened`, `skipped_by_label`, `deleted_before_fetch`, and one key per Gmail selection rule (`included_external_contact`, `skipped_automated`, ...; [contract](../docs/contracts/gmail-selection-v1.md#recording-decisions)). The `scan_id` finds the same scan in `app.ingestion_scans` and in the master's log.
 
 | Setting (`.env`) | Default | Read by | Meaning |
 |---|---|---|---|
 | `GOOGLE_WORKSPACE_MASTER_API_TOKEN` | placeholder in `.env.example` | Airflow and the master | The bearer token Airflow presents to the scan API. Compose gives both the same value |
 | `GOOGLE_WORKSPACE_MASTER_URL` | `http://google-workspace-master:8000` (set in `compose.yaml`) | Airflow | Where the master is |
-| `GMAIL_LABEL_ID` | empty | the master | Gmail label ID that marks lead mail; applies to every scan. Empty means the whole mailbox |
+| `GMAIL_LABEL_ID` | empty | the master | Gmail label ID that marks lead mail; applies to every scan (label-only mode). Empty means the whole mailbox, selected by the rules |
+| `GMAIL_EXCLUDED_SENDERS`, `GMAIL_INCLUDE_LABEL_ID` | empty | the master | Gmail selection: senders never ingested, and a label that always includes ([contract](../docs/contracts/gmail-selection-v1.md#configuration)) |
 | `GMAIL_BACKFILL_QUERY` | `newer_than:30d` | the master | Gmail search that limits the first sync and any recovery resync |
 | `CALENDAR_SYNC_SCHEDULE` | `15 * * * *` | Airflow | When `ingest_calendar` runs, a quarter hour after Gmail |
 | `GOOGLE_INTERNAL_DOMAINS`, `GOOGLE_CALENDAR_ID`, `GOOGLE_CALENDAR_BACKFILL_DAYS` | account's domain locally, `primary`, `90` | the master | Who counts as internal, which calendar, how far back the first calendar sync reads ([details](../data-ingestion/google-workspace/google-workspace-master-service/README.md#configuration)) |
 
 The master's other settings: [its configuration table](../data-ingestion/google-workspace/google-workspace-master-service/README.md#configuration).
 
-**What to ingest is decided, not built yet.** The [Gmail selection contract](../docs/contracts/gmail-selection-v1.md) keeps only client communication: newsletters, notifications, internal and vendor mail are skipped before anything is stored (SNX-77). Until SNX-77 lands, every sender with `GMAIL_LABEL_ID` empty becomes a "Clinic name unknown" inquiry, so run against a mailbox that holds only synthetic lead conversations.
+**Only client communication is ingested** (SNX-77). [Gmail selection](../docs/contracts/gmail-selection-v1.md) skips newsletters, notifications, staff-to-staff and vendor mail before anything is downloaded or stored; each skip leaves a content-free row in `app.message_selection_skips`. A message from an unknown external person is still included (and opens a "Clinic name unknown" inquiry) unless a rule identifies it as noise.
 
 ## Run status and freshness
 

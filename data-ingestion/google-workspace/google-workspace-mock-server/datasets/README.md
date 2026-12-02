@@ -49,7 +49,12 @@ so the conversations read like real SolTech sales mail.
 | `msg-017` | `thr-013` | SENT | SolTech → unknown clinic | Sales outreach | Selection: include, `external_contact`; no inquiry (outbound) |
 
 The "Selection" decisions follow [the Gmail selection contract](../../../../docs/contracts/gmail-selection-v1.md)
-(SNX-77). Until it is built, the master stores every listed message except the draft (and spam is never listed).
+(SNX-77), with `GOOGLE_INTERNAL_DOMAINS=soltech.example.test`, `GMAIL_EXCLUDED_SENDERS=cloudhost-vendor.example.test`
+and `GMAIL_INCLUDE_LABEL_ID=Label_SolNexus` (how the contract tests and their master are configured): a full sync
+stores 9 messages and records 6 skips (the draft and one per noise rule; spam is never listed). A first contact whose
+person already booked a demo is a `known_participant` instead of an `external_contact`, once calendar ingestion has
+opened that booking's inquiry.
+
 Extra headers (`headers` in the file) are rendered into the message like real mail and served by `format=metadata`.
 
 Messages are rendered once to RFC 822 bytes, deterministically (same file, same bytes), because the master treats a
