@@ -4,8 +4,9 @@ What runs for real here: google-auth refreshing an access token from a token fil
 and history, base64url and RFC 822 parsing, error classification and retries, and the bronze writes in Postgres.
 Only Google is replaced, by the mock container, and the mock is driven through its /_mock controls.
 
-Dataset facts these tests rely on (datasets/README.md in the mock): 10 messages; messages.list hides the spam one, so a
-full sync lists 9; the draft among them is skipped by the master, so 8 are stored.
+Dataset facts these tests rely on (datasets/README.md in the mock): 16 messages; messages.list hides the spam one, so
+a full sync lists 15; the draft among them is skipped by the master, so 14 are stored (until Gmail selection, SNX-77,
+skips the noise among them).
 """
 
 from __future__ import annotations
@@ -22,7 +23,11 @@ from services.google_api import GoogleAuthError, GoogleQuotaExhausted, RetryPoli
 # The master's backfill query (compose.yaml default). The mock measures it from its own clock, which starts at the
 # dataset's seed time, so every seeded message is inside the window whenever the tests run.
 SETTINGS = SyncSettings(backfill_query="newer_than:30d")
-STORED_SEED_MESSAGES = {"msg-001", "msg-002", "msg-003", "msg-004", "msg-007", "msg-008", "msg-009", "msg-010"}
+STORED_SEED_MESSAGES = {
+    *("msg-001", "msg-002", "msg-003", "msg-004", "msg-007", "msg-008", "msg-009", "msg-010"),
+    *("msg-012", "msg-013", "msg-014", "msg-015", "msg-016", "msg-017"),
+}
+STORED_SEED_COUNT = len(STORED_SEED_MESSAGES)
 
 
 @pytest.fixture
@@ -75,8 +80,8 @@ def test_full_sync_stores_every_ingestible_message_and_saves_the_cursor(gmail, d
     summary = sync_mailbox(gmail, db, SETTINGS, job_run_id=job_run_id)
 
     assert summary["mode"] == "full"
-    # Fresh database: all 8 inserted. Re-run: all 8 already stored. Either way, every one is accounted for once.
-    assert summary["inserted"] + summary["already_stored"] == 8
+    # Fresh database: all inserted. Re-run: all already stored. Either way, every one is accounted for once.
+    assert summary["inserted"] + summary["already_stored"] == STORED_SEED_COUNT
     assert summary["skipped_by_label"] == 1  # the draft
     assert STORED_SEED_MESSAGES <= stored_message_ids(db)
     assert load_checkpoint(db, "gmail", MOCK_MAILBOX) == gmail.get_profile()["historyId"]
@@ -122,7 +127,7 @@ def test_history_gap_falls_back_to_a_full_resync_without_duplicates(gmail, db, j
     next_run = sync_mailbox(gmail, db, SETTINGS, job_run_id=job_run_id)
 
     assert summary["mode"] == "full_resync"
-    assert summary["inserted"] == 0 and summary["already_stored"] == 8  # recognized, not stored twice
+    assert summary["inserted"] == 0 and summary["already_stored"] == STORED_SEED_COUNT  # recognized, not stored twice
     # The cursor the resync saved is valid, so the following run is incremental again (not another resync).
     assert next_run["mode"] == "incremental"
 

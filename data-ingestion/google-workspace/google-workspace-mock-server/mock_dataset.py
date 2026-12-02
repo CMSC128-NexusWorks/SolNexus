@@ -49,6 +49,22 @@ class DatasetMessage(StrictModel):
     body: str
     # Message-ID of the message this one answers, so replies thread like real mail.
     in_reply_to: str | None = None
+    # Extra headers real mail carries and Gmail selection reads (SNX-77): List-Unsubscribe, List-Id, Precedence,
+    # Auto-Submitted, Reply-To, ... Rendered after the core headers, in this order.
+    headers: dict[str, str] = {}
+
+    @field_validator("headers")
+    @classmethod
+    def extra_headers_must_not_replace_core_ones(cls, value: dict[str, str]) -> dict[str, str]:
+        # The core headers come from the fields above; a second From or Message-ID would make an ambiguous message.
+        core = {"from", "to", "cc", "subject", "date", "message-id", "in-reply-to", "references"}
+        clashes = sorted(name for name in value if name.lower() in core)
+        if clashes:
+            raise ValueError(f"set {', '.join(clashes)} through the message fields, not `headers`")
+        bad = sorted(name for name in value if not name or any(c in name for c in " :\r\n"))
+        if bad:
+            raise ValueError(f"not header names: {bad}")
+        return value
 
     @field_validator("sent_at")
     @classmethod

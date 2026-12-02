@@ -47,7 +47,7 @@ mock:
 | `POST /token` | Refresh-token grant. Errors in OAuth's format: `invalid_client`, `invalid_grant` (wrong or revoked), `invalid_scope` |
 | `GET /gmail/v1/users/{me}/profile` | Address and current `historyId` |
 | `GET /gmail/v1/users/{me}/messages` | Newest first; spam and trash hidden unless `includeSpamTrash`; `labelIds` must all match; `q` with `newer_than:`/`older_than:`; paging |
-| `GET /gmail/v1/users/{me}/messages/{id}` | `format=raw` (base64url RFC 822, unpadded) or `minimal`; 404 once deleted |
+| `GET /gmail/v1/users/{me}/messages/{id}` | `format=raw` (base64url RFC 822, unpadded), `metadata` (labels and headers, filtered by `metadataHeaders`, as Gmail selection reads them first) or `minimal`; 404 once deleted |
 | `GET /gmail/v1/users/{me}/history` | Changes after `startHistoryId` (added, deleted), type and label filters, paging; **404 when the start is older than retained history** (history gap) |
 | `GET /calendar/v3/calendars/{primary}/events` | `singleEvents=true`; full sync (last page carries `nextSyncToken`), incremental sync with `syncToken` including cancellations in minimal form; **410 `fullSyncRequired`** for an expired token; `timeMin`/`timeMax` on full syncs |
 
@@ -102,7 +102,7 @@ Validated at startup. Every problem is reported at once, grouped by variable wit
 
 ## Data and time
 
-The [synthetic SolTech dataset](datasets/README.md) seeds 10 messages and 13 calendar events, plus 6 scripted changes.
+The [synthetic SolTech dataset](datasets/README.md) seeds 16 messages and 13 calendar events, plus 6 scripted changes.
 The mock's clock starts at the dataset's `seeded_at` and then moves forward in real time, so relative queries such as
 `newer_than:30d` match the same messages whenever you run. Restarting or `POST /_mock/reset` returns to the seed;
 nothing is persisted.

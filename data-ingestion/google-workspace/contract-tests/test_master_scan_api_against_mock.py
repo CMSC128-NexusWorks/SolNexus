@@ -4,9 +4,9 @@ The whole chain runs for real: HTTP into the master, its bearer check, the scan 
 thread, google-auth refreshing against the mock's /token, Gmail calls to the mock, parsing, bronze writes, and the
 outcome read back by polling. Only Google is replaced, and the mock is steered through its /_mock controls.
 
-Dataset facts relied on (the mock's datasets/README.md): a full sync stores 8 of the seed messages (spam is hidden
-from messages.list and the draft is skipped). Bronze is append-only and shared with earlier runs, so assertions use
-inserted + already_stored.
+Dataset facts relied on (the mock's datasets/README.md): a full sync stores 14 of the 16 seed messages (spam is
+hidden from messages.list and the draft is skipped). Bronze is append-only and shared with earlier runs, so
+assertions use inserted + already_stored.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def test_a_scan_started_over_http_ingests_the_mailbox(master_api, db):
     scan = run_scan(master_api, requester())
 
     assert scan["status"] == "succeeded" and scan["mode"] == "full"  # db fixture cleared the cursor first
-    assert scan["counts"]["inserted"] + scan["counts"]["already_stored"] == 8
+    assert scan["counts"]["inserted"] + scan["counts"]["already_stored"] == 14
     assert scan["counts"]["skipped_by_label"] == 1 and scan["retryable"] is None
 
 

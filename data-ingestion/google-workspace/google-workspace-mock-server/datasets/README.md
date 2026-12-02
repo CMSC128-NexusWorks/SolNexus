@@ -13,7 +13,7 @@ so the conversations read like real SolTech sales mail.
 
 | | Count | Notes |
 |---|---|---|
-| Messages | 10 seeded, +1 scripted | Mailbox `sales@soltech.example.test`; history IDs start after `104000` |
+| Messages | 16 seeded, +1 scripted | Mailbox `sales@soltech.example.test`; history IDs start after `104000` |
 | Calendar events | 8 seeded (13 stored), +1 scripted | Calendar owner `sales@soltech.example.test`, calendar time zone `Asia/Manila` |
 | Scripted changes | 6 | New mail, a deletion, a reschedule, two cancellations, a new booking |
 
@@ -34,13 +34,23 @@ so the conversations read like real SolTech sales mail.
 | `msg-001` | `thr-001` | INBOX | Reyes → SolTech | Pricing / migration inquiry | Yes, inbound first contact |
 | `msg-002` | `thr-001` | SENT | SolTech → Reyes | Reply: Basic plan, eKonsulta import, demo link | Yes, outbound |
 | `msg-003` | `thr-002` | INBOX, UNREAD | Northpoint → SolTech | Multi-branch and pricing question | Yes, inbound first contact |
-| `msg-004` | `thr-003` | INBOX, CATEGORY_PROMOTIONS | Newsletter → SolTech | Industry newsletter (deleted by a scripted change) | Stored by the Gmail connector today; selection rules may exclude it later |
+| `msg-004` | `thr-003` | INBOX, CATEGORY_PROMOTIONS | Newsletter → SolTech | Industry newsletter with `List-Unsubscribe` / `List-Id` (deleted by a scripted change) | Selection: skip, `automated` |
 | `msg-005` | `thr-002` | DRAFT | SolTech → Northpoint | Unsent Enterprise quote | No: drafts are skipped |
 | `msg-006` | `thr-004` | SPAM | Fake "accreditation" sender | Phishing spam | No: spam is skipped |
-| `msg-007` | `thr-005` | INBOX | SolTech onboarding → SolTech sales | Internal demo prep | Stored today; internal mail is a selection question |
+| `msg-007` | `thr-005` | INBOX | SolTech onboarding → SolTech sales | Internal demo prep | Selection: skip, `internal_only` |
 | `msg-008` | `thr-006` | INBOX | Peña → SolTech | Taglish inquiry, non-ASCII name | Yes, inbound first contact |
 | `msg-009` | `thr-001` | INBOX | Reyes → SolTech | "I booked the demo" | Yes, same identity as `msg-001` |
 | `msg-010` | `thr-007` | INBOX | Villanueva (California) → SolTech | Inquiry sent with a `-08:00` time | Yes, inbound first contact |
+| `msg-012` | `thr-009` | INBOX, CATEGORY_UPDATES | Calendly → SolTech | "New Event" booking notification, `Auto-Submitted: auto-generated` | Selection: skip, `automated` (the calendar carries the booking) |
+| `msg-013` | `thr-010` | INBOX | Vendor billing → SolTech | Hosting invoice | Selection: skip, `excluded_sender` when its domain is in `GMAIL_EXCLUDED_SENDERS` |
+| `msg-014` | `thr-011` | INBOX, CATEGORY_PROMOTIONS | Expo organizer → SolTech | Booth sales, no list headers | Selection: skip, `gmail_category` |
+| `msg-015` | `thr-001` | INBOX | Reyes → SolTech | Out-of-office auto-reply in her thread, `Auto-Submitted: auto-replied` | Selection: include, `known_thread` (it would otherwise be `automated`) |
+| `msg-016` | `thr-012` | INBOX, `Label_SolNexus` | Clinic network (no-reply) → SolTech | Automated referral a staff label marks as relevant | Selection: include, `include_label` when `GMAIL_INCLUDE_LABEL_ID=Label_SolNexus` |
+| `msg-017` | `thr-013` | SENT | SolTech → unknown clinic | Sales outreach | Selection: include, `external_contact`; no inquiry (outbound) |
+
+The "Selection" decisions follow [the Gmail selection contract](../../../../docs/contracts/gmail-selection-v1.md)
+(SNX-77). Until it is built, the master stores every listed message except the draft (and spam is never listed).
+Extra headers (`headers` in the file) are rendered into the message like real mail and served by `format=metadata`.
 
 Messages are rendered once to RFC 822 bytes, deterministically (same file, same bytes), because the master treats a
 replayed message whose bytes differ as a discrepancy.

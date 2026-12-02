@@ -86,6 +86,8 @@ def render_rfc822_bytes(message: DatasetMessage) -> bytes:
         # Both headers, as mail clients set them, so threading looks real.
         email["In-Reply-To"] = f"<{message.in_reply_to}@{MOCK_ID_DOMAIN}>"
         email["References"] = f"<{message.in_reply_to}@{MOCK_ID_DOMAIN}>"
+    for name, value in message.headers.items():
+        email[name] = value
     email.set_content(message.body)
     return email.as_bytes()
 

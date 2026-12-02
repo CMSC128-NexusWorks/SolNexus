@@ -80,6 +80,23 @@ def test_message_time_without_an_offset_is_rejected(tmp_path):
     assert any("needs a UTC offset" in p.problem for p in problems)
 
 
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        ({"From": "someone@example.test"}, "through the message fields"),
+        ({"message-id": "<x@example.test>"}, "through the message fields"),
+        ({"Bad Name": "x"}, "not header names"),
+    ],
+)
+def test_extra_headers_cannot_replace_core_ones_or_be_malformed(tmp_path, headers, expected):
+    data = shipped_dataset_dict()
+    data["mailbox"]["messages"][0]["headers"] = headers
+
+    _, problems = read_dataset_or_problems(write_dataset(tmp_path, data))
+
+    assert any(expected in p.problem for p in problems)
+
+
 def test_duplicate_ids_are_rejected(tmp_path):
     data = shipped_dataset_dict()
     data["mailbox"]["messages"].append(copy.deepcopy(data["mailbox"]["messages"][0]))

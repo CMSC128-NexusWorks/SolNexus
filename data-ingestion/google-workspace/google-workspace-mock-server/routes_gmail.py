@@ -2,7 +2,7 @@
 
     GET /gmail/v1/users/{userId}/profile
     GET /gmail/v1/users/{userId}/messages             (q, labelIds, includeSpamTrash, pageToken, maxResults)
-    GET /gmail/v1/users/{userId}/messages/{id}        (format=raw | minimal)
+    GET /gmail/v1/users/{userId}/messages/{id}        (format=raw | metadata | minimal; metadataHeaders)
     GET /gmail/v1/users/{userId}/history              (startHistoryId, historyTypes, labelId, pageToken, maxResults)
 
 Point the master's Gmail client at `http://<mock>/gmail/v1/users/me` instead of
@@ -12,7 +12,8 @@ endpoint (mock_oauth).
 
 Deliberate limits, each failing loudly (400) rather than silently returning wrong data:
 - `q` supports only `newer_than:` and `older_than:` (with d, m or y), the operators the master's backfill query uses.
-- `format` supports only `raw` (what the master fetches) and `minimal`.
+- `format` supports only `raw` (what the master stores), `metadata` (headers and labels, which the master's selection
+  reads first, SNX-77) and `minimal`.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from __future__ import annotations
 import base64
 import re
 from datetime import timedelta
+from email import policy
+from email.parser import BytesParser
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -149,11 +152,14 @@ def get_message(
     message_id: str,
     request: Request,
     message_format: Annotated[str, Query(alias="format")] = "full",
+    metadata_headers: Annotated[list[str] | None, Query(alias="metadataHeaders")] = None,
 ) -> dict[str, Any]:
-    """users.messages.get. `raw` returns the RFC 822 bytes base64url-encoded; a deleted message is a 404."""
-    if message_format not in ("raw", "minimal"):
+    """users.messages.get. `raw` returns the RFC 822 bytes base64url-encoded; `metadata` returns the headers (only those
+    named in metadataHeaders, when given, matched case-insensitively as Gmail does) without the body; a deleted
+    message is a 404."""
+    if message_format not in ("raw", "metadata", "minimal"):
         raise GoogleApiError(
-            400, "invalidArgument", f"The mock supports format=raw or minimal, got {message_format!r}."
+            400, "invalidArgument", f"The mock supports format=raw, metadata or minimal, got {message_format!r}."
         )
     state = mock_state(request)
     with state.lock:
@@ -172,7 +178,22 @@ def get_message(
     if message_format == "raw":
         # base64url without "=" padding: Gmail may omit padding, and the master's decoder is built to cope.
         body["raw"] = base64.urlsafe_b64encode(message.raw_rfc822).decode().rstrip("=")
+    elif message_format == "metadata":
+        body["payload"] = {
+            "mimeType": "text/plain",
+            "headers": metadata_header_list(message.raw_rfc822, metadata_headers),
+        }
     return body
+
+
+def metadata_header_list(raw_rfc822: bytes, wanted: list[str] | None) -> list[dict[str, str]]:
+    """The message's headers as Gmail's format=metadata lists them: name/value pairs in message order, values decoded
+    (RFC 2047 words become text). With metadataHeaders, only those names, case-insensitively."""
+    parsed = BytesParser(policy=policy.default).parsebytes(raw_rfc822, headersonly=True)
+    names = {name.lower() for name in wanted} if wanted else None
+    return [
+        {"name": name, "value": str(value)} for name, value in parsed.items() if names is None or name.lower() in names
+    ]
 
 
 @router.get("/history")

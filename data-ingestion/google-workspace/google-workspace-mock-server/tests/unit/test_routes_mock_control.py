@@ -177,8 +177,8 @@ def test_state_summary_has_counts_and_cursors_only(client):
     summary = client.get("/_mock/state").json()["data"]
 
     assert summary["gmail"] == {
-        "messages": 10,
-        "current_history_id": 104010,
+        "messages": 16,
+        "current_history_id": 104016,
         "oldest_available_history_id": 104000,
     }
     assert summary["calendar"]["events"] == 13 and summary["oauth"]["issued_access_tokens"] == 1
@@ -191,7 +191,7 @@ def test_reset_restores_the_seed_and_drops_tokens_and_faults(client):
 
     reset = client.post("/_mock/reset")
 
-    assert reset.json()["data"]["gmail"]["messages"] == 10
+    assert reset.json()["data"]["gmail"]["messages"] == 16
     assert reset.json()["data"]["faults"]["scheduled"] == 0
     assert client.get(f"{GMAIL}/profile").status_code == 401  # tokens issued before the reset are gone
 
