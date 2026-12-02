@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DataState } from "./data-state";
 import { LeadTable } from "./lead-table";
 import { DownloadLeadsButton } from "./download-leads-button";
+import { SuggestedFollowUps } from "./suggested-follow-ups";
 import type { ReactNode } from "react";
 
 /** Independent cursors keep search from hiding urgent work in the other tables. */
@@ -89,6 +90,7 @@ export function DashboardPage() {
       </header>
       <PipelineWarning />
       <LeadSection title="Due today" mode="due" />
+      <SuggestedFollowUps />
       <LeadSection title="Needs clinic name" mode="needs-name" />
       <div className="grid gap-3 rounded border p-4 sm:grid-cols-3">
         <label className="grid gap-1 text-sm">
