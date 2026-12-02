@@ -82,6 +82,48 @@ The master's other settings: [its configuration table](../data-ingestion/google-
 
 **Only client communication is ingested** (SNX-77). [Gmail selection](../docs/contracts/gmail-selection-v1.md) skips newsletters, notifications, staff-to-staff and vendor mail before anything is downloaded or stored; each skip leaves a content-free row in `app.message_selection_skips`. A message from an unknown external person is still included (and opens a "Clinic name unknown" inquiry) unless a rule identifies it as noise.
 
+## Run against the mock
+
+The whole chain (mock Google → master → bronze → Airflow → dbt silver → API → dashboard) runs locally with no Google
+account. [compose.mock.yaml](../compose.mock.yaml) points the master at the mock Google server (with its public, fake
+credentials), gives every service its own database `solnexus_mock`, and makes the dashboard call the real API.
+Every command needs both files and the `mock` profile.
+
+```bash
+set -a; . ./.env; set +a
+MOCK="docker compose -f compose.yaml -f compose.mock.yaml --profile mock"
+
+# Once: the mock database, its schema, and a synthetic staff account.
+docker compose up -d postgres
+docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE DATABASE solnexus_mock"
+URL="postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/solnexus_mock"
+docker compose run --rm --no-deps -e DATABASE_URL="$URL" api alembic upgrade head
+docker compose run --rm --no-deps -e DATABASE_URL="$URL" api python -m app.staff_account staff@example.test
+
+# Start everything, then run the pipeline once (it also runs hourly while the DAGs are unpaused).
+$MOCK up -d --build
+for d in ingest_email ingest_calendar transform_bronze_to_silver; do $MOCK exec -e USER=airflow airflow-scheduler airflow dags unpause $d; done
+$MOCK exec -e USER=airflow airflow-scheduler airflow dags trigger ingest_email
+$MOCK exec -e USER=airflow airflow-scheduler airflow dags trigger ingest_calendar
+```
+
+Silver rebuilds by itself after each ingestion. Then sign in at <http://localhost:5173> with the staff account.
+
+| What | Where |
+|---|---|
+| Dashboard | <http://localhost:5173> |
+| API docs | <http://localhost:8000/docs> |
+| Airflow (runs, logs; admin from `.env`) | <http://localhost:8080> |
+| Master readiness | <http://127.0.0.1:18100/api/health/ready> |
+| Mock state (counts only) | <http://127.0.0.1:18090/_mock/state> |
+
+Make things happen in the mock, then trigger the two ingest DAGs again:
+
+- `curl -X POST http://127.0.0.1:18090/_mock/scripted-changes/next`: the dataset's next scripted change (new mail, a deleted message, a reschedule, cancellations, a new lead who emails then books), one per call.
+- `curl -X POST http://127.0.0.1:18090/_mock/reset`: back to the seed. The database keeps what it stored; to start clean, `$MOCK down`, then drop and recreate `solnexus_mock`.
+
+`$MOCK down` stops everything and keeps the data. The dev database is never touched.
+
 ## What silver holds
 
 | Table | One row per | Built from |
