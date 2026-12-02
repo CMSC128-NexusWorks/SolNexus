@@ -108,11 +108,19 @@ def parse_calendar_event(
         raise CalendarEventUnusable("unknown event status")
 
     attendees = [_attendee(a) for a in event.get("attendees") or [] if a.get("email")]
+    # The connected account is always internal, whatever GOOGLE_INTERNAL_DOMAINS says, as in Gmail selection
+    # (SyncSettings.selection_for): it appears as an ordinary attendee on events it was invited to, and must never
+    # be taken for a prospect. Google also marks the calendar owner's own entry with self: true.
+    account = canonical_address(account_email)
     external = tuple(
         dict.fromkeys(
             a["email"]
             for a in attendees
-            if not a["organizer"] and not a["resource"] and not _is_internal(a["email"], internal_domains)
+            if not a["organizer"]
+            and not a["resource"]
+            and not a["self"]
+            and a["email"] != account
+            and not _is_internal(a["email"], internal_domains)
         )
     )
     calendly = _calendly_answers(event.get("description"))
@@ -174,6 +182,8 @@ def _attendee(attendee: dict[str, Any]) -> dict[str, Any]:
         "response_status": attendee.get("responseStatus"),
         "organizer": bool(attendee.get("organizer")),
         "resource": bool(attendee.get("resource")),
+        # Google's flag for the entry of the calendar's own account.
+        "self": bool(attendee.get("self")),
     }
 
 

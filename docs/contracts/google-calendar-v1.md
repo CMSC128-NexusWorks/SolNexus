@@ -32,7 +32,9 @@ web booking app ──▶ Calendly ──▶ Google Calendar event (host = SolTe
 
 An event is ingested when at least one attendee's email domain is **not** in `GOOGLE_INTERNAL_DOMAINS` (SolTech's own
 domains). Calendly bookings always list the invitee as an attendee, so they qualify; internal meetings, personal blocks
-and events with no attendees are not stored. Organizer and room/resource attendees never count as external.
+and events with no attendees are not stored. Organizer and room/resource attendees never count as external, and
+neither does the connected account itself (by address, or Google's `self` flag), whatever `GOOGLE_INTERNAL_DOMAINS`
+lists, as in [Gmail selection](gmail-selection-v1.md#how-it-is-read).
 
 Once any version of an event has been stored, **every later version is stored**, even if it no longer qualifies (for
 example, the invitee was removed). Otherwise silver would keep showing a stale version. A version that never qualified

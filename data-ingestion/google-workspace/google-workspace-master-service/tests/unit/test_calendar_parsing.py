@@ -117,6 +117,24 @@ def test_events_without_an_external_attendee_do_not_qualify(attendees):
     assert version.qualifies is False and version.external_participant_id is None
 
 
+@pytest.mark.parametrize(
+    "account_entry",
+    [
+        {"email": "sales@soltech.example.test"},  # matched by address, whatever its case in the event
+        {"email": "Sales@SolTech.example.test", "self": True},  # Google's own flag
+    ],
+    ids=["by-address", "self-flag"],
+)
+def test_the_connected_account_is_never_external_even_outside_the_internal_domains(account_entry):
+    # SolTech's mailbox on a domain GOOGLE_INTERNAL_DOMAINS does not list, invited (not organizing) by a staff member.
+    attendees = [{"email": "staff@soltech-hq.example.test", "organizer": True}, account_entry]
+    event = booking(description="Internal", attendees=attendees)
+
+    version = parse_calendar_event(event, ACCOUNT, "primary", "Asia/Manila", frozenset({"soltech-hq.example.test"}))
+
+    assert version.qualifies is False and version.external_participant_id is None
+
+
 def test_an_external_organizer_does_not_count_as_external():
     attendees = [{"email": "owner@clinic.example.test", "organizer": True}, {"email": "sales@soltech.example.test"}]
 
