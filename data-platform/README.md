@@ -20,6 +20,7 @@ Each DAG allows one active run at a time. The hourly silver run keeps spreadshee
 |---|---|
 | `core/runs.py` | Run status in `app.pipeline_runs`: `running` at task start, `retrying` / `failed` from task callbacks, `succeeded` with the work |
 | `core/orchestration.py` | Names the DAGs share: warehouse connection, the `GMAIL_BRONZE`, `CALENDAR_BRONZE`, `SILVER_PUBLISHED` and `ENRICHMENT_UPDATED` datasets, the schedule timezone |
+| `core/alerts.py` | The failure email: claim the run in `app.pipeline_alerts`, send over SMTP, record `sent` / `failed` / `disabled`; called by the final-failure callback only |
 | `core/publication.py` | The build-and-swap both dbt layers use: run dbt with a selector, stamp the passing build, swap the schema in with its run record in one transaction, under a per-layer advisory lock |
 | `ingest_tasks.py` | The task body both ingest DAGs run: mark the run, scan on the master, record counts, fail at once when a person must act |
 | `master_scans.py` | Client for the master's scan API: start or adopt a scan, poll it, and turn the outcome into "retry later" or "needs an operator" |
@@ -121,6 +122,7 @@ Silver rebuilds by itself after each ingestion. Then sign in at <http://localhos
 | Airflow (runs, logs; admin from `.env`) | <http://localhost:8080> |
 | Master readiness | <http://127.0.0.1:18100/api/health/ready> |
 | Mock state (counts only) | <http://127.0.0.1:18090/_mock/state> |
+| Failure alert inbox (Mailpit) | <http://127.0.0.1:8025> |
 
 Make things happen in the mock, then trigger the two ingest DAGs again:
 
@@ -187,6 +189,7 @@ If a worker is killed mid-task, so that no callback runs, the row can stay `runn
 | `publish_silver` fails with `LockNotAvailable` | A long API read held silver for more than 30 s during the swap, or a build held the build lock that long | Retried automatically. Nothing changed, because the swap rolled back |
 | `build_silver` fails with `BuildInProgressError` | Another build or publish holds the build lock, e.g. an `airflow dags test` beside the scheduler | Retried automatically once the other one finishes |
 | `publish_silver` fails at once with `StaleBuildError` | `silver_build` is not this run's passing build: another run rebuilt it, or someone ran dbt into it | Not retried. Clear `build_silver` for this run (that reruns both tasks), or just wait for the next run |
+| An alert email `[SolNexus] <pipeline> failed (<dag>)` arrives | A task ran out of retries ([pipeline alerts](../docs/contracts/pipeline-alerts-v1.md)). One email per failed run; retries alone never email | Open the task-log link in the email and find the error in this table. Each alert is recorded in `app.pipeline_alerts`: `failed` there means the email itself could not be sent (`error_summary` names the SMTP error or the misconfigured `ALERT_*` setting) |
 | `app.pipeline_status` shows `silver_publish` succeeded long ago | `transform_bronze_to_silver` is paused, or every run fails | Unpause it, or read `last_run_error_summary` and the task log |
 
 Log lines and errors include status codes, Google's reason, scan IDs, dbt node IDs and counts. They never include tokens, addresses or message content.

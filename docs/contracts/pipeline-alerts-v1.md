@@ -16,6 +16,8 @@ quietly stale. An alert email closes that gap.
   `on_failure_callback` (the task is out of retries) sends. A transient failure that later succeeds sends nothing.
 - **Deduplicated per run.** `app.pipeline_alerts` has one row per (`dag_id`, `airflow_run_id`). The row is inserted,
   and committed, before the send, so a second failing task in the same run or a repeated callback sends nothing more.
+- **The warehouse being down doesn't silence the alert.** If the claim row can't be written (the database may be why
+  the run failed), the email is sent anyway, without deduplication: a possible duplicate beats silence.
 - **A failed send is visible.** The row ends `sent`, `failed` (with a redacted transport error) or `disabled` (alerts
   not configured). The callback never raises: an alert problem must not hide the real failure.
 - **No client data.** The email names the pipeline, DAG, task, run id, try number, the already redacted error summary
@@ -34,7 +36,15 @@ quietly stale. An alert email closes that gap.
 Settings are validated together and every problem is reported at once. A partial configuration (a host with no
 recipients) records the alert as `failed` with `misconfigured`, rather than silently dropping it.
 
-Locally, the mock and demo stacks send to **Mailpit** (a fake SMTP server with a web inbox on `127.0.0.1:8025`).
+SMTP errors are recorded as the error class and reply code only (`SMTPAuthenticationError 535`), because a server's
+reply text can echo addresses.
+
+Locally, the mock and demo stacks send to **Mailpit**, a fake SMTP server with a web inbox on `127.0.0.1:8025`
+(`axllent/mailpit`, pinned in `compose.yaml`).
+To check the settings, or to prove delivery without breaking a pipeline, run the following in an Airflow container:
+`python -m solnexus_ingest.core.alerts --check` reports every problem at once, and `--send-test` also sends one
+test email. The test email is not recorded in `app.pipeline_alerts`.
+
 Acceptance needs one real send to a team inbox (live evidence), recorded in the PR without credentials.
 
 ## Table `app.pipeline_alerts`
