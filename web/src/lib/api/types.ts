@@ -31,6 +31,44 @@ export const LOST_REASON_LABELS: Record<LostReason, string> = {
   other: "Other",
 };
 
+/**
+ * AI conversation insight (FR-13, docs/contracts/conversation-enrichment-v1.md): a suggestion read from the lead's most
+ * recently active email thread, never staff-verified. Label it so wherever it is shown.
+ */
+export type InsightUrgency = "low" | "medium" | "high";
+export type Objection =
+  | "price"
+  | "timing"
+  | "missing_feature"
+  | "competitor"
+  | "data_migration"
+  | "internet_reliability"
+  | "needs_approval";
+export const OBJECTION_LABELS: Record<Objection, string> = {
+  price: "Price",
+  timing: "Timing",
+  missing_feature: "Missing feature",
+  competitor: "Competitor",
+  data_migration: "Migrating old records",
+  internet_reliability: "Internet reliability",
+  needs_approval: "Needs approval",
+};
+export interface LeadInsight {
+  summary: string;
+  urgency: InsightUrgency | null;
+  intent: string | null;
+  topic: string | null;
+  objections: Objection[];
+  pain_points: string[];
+  sentiment: string | null;
+  suggested_next_step: string | null;
+  /** Lineage: which model and instruction version wrote it. */
+  provider: string | null;
+  model: string | null;
+  prompt_version: string | null;
+  generated_at: string | null;
+}
+
 export type Channel = "gmail";
 
 export type RecordType = "clinic" | "inquiry";
@@ -98,6 +136,8 @@ export interface LeadRow {
   proposed_contact_person?: string | null;
   proposed_contact_number?: string | null;
   proposal_source?: "booking_form" | null;
+  /** AI insight as of the last silver publication, or null (FR-13). A suggestion, never staff-verified. */
+  insight?: LeadInsight | null;
 }
 
 /** One calendar meeting of a lead (GET /leads/{lead_id}/meetings). No titles, guests, links or addresses. */
@@ -327,3 +367,4 @@ export interface FieldReviewResolution {
   /** The review's clinic_version as loaded. */
   clinic_version: number;
 }
+

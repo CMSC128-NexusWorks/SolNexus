@@ -98,6 +98,22 @@ export const MOCK_LEADS: LeadRow[] = [
     intent: "demo_booked",
     waiting_on: "soltech",
     suggested_action: "demo_upcoming",
+    // FR-13: the AI's read of their email thread (synthetic; a suggestion, never staff-verified).
+    insight: {
+      summary:
+        "Diagnostic centre with two branches wants lab results online; worried their provincial internet drops during clinic hours.",
+      urgency: "high",
+      intent: "demo_request",
+      topic: "Offline mode and lab results",
+      objections: ["internet_reliability", "data_migration"],
+      pain_points: ["paper lab logbooks", "internet outages"],
+      sentiment: "positive",
+      suggested_next_step: "Reply today and show offline charting in Thursday's demo.",
+      provider: "gemini",
+      model: "gemini-3.5-flash-lite",
+      prompt_version: "v1",
+      generated_at: daysAgo(1),
+    },
   },
   {
     lead_id: clinicId(4),
@@ -163,6 +179,21 @@ export const MOCK_LEADS: LeadRow[] = [
     intent: "email_inquiry",
     waiting_on: "soltech",
     suggested_action: "reply_owed",
+    insight: {
+      summary:
+        "New clinic asking for pricing for three doctors and whether old paper charts can be moved over.",
+      urgency: "medium",
+      intent: "pricing_inquiry",
+      topic: "Pricing for three doctors",
+      objections: ["price", "data_migration"],
+      pain_points: ["paper charts"],
+      sentiment: "neutral",
+      suggested_next_step: "Send the three-doctor price and ask for the clinic's name.",
+      provider: "gemini",
+      model: "gemini-3.5-flash-lite",
+      prompt_version: "v1",
+      generated_at: daysAgo(1),
+    },
   },
   // SNX-74: someone booked a demo without ever emailing. The booking form proposed a clinic name, which staff
   // confirm with the booking as evidence; until then the clinic name stays unknown.
