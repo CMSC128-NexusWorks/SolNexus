@@ -249,6 +249,11 @@ jobs:
           ruff format --no-cache --check .
           python -m pytest -p no:cacheprovider
 
+      # The demo dataset and staff history (SNX-67) are generated files: fail if the generator changed without them
+      # being regenerated. Stdlib only, and it also checks the story stays inside the demo's ranges.
+      - name: Check the generated demo dataset is up to date
+        run: python demo/generate_soltech_demo.py --check
+
       # Mirrors `docker compose --profile test run --rm google-workspace-mock-tests`, plus the same pinned ruff
       # over the contract tests (they have no ruff config of their own, so they use the mock's).
       - name: Lint and unit-test the mock Google server
