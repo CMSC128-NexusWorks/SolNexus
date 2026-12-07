@@ -10,6 +10,7 @@
 #   database. Create and migrate it once (data-platform/README.md, "Run against the mock").
 # - The dashboard talks to the real API (VITE_USE_MOCKS=false), so the whole chain is exercised: mock Google ->
 #   master -> bronze -> Airflow -> dbt silver -> API -> browser.
+# - Pipeline failure alerts are emailed to Mailpit (http://127.0.0.1:8025) instead of a real inbox.
 # All values here are synthetic or local-only; database credentials still come from .env by interpolation.
 
 x-mock-database: &mock-database
@@ -21,6 +22,16 @@ x-mock-airflow: &mock-airflow
   AIRFLOW_CONN_SOLNEXUS_DB: '{"conn_type": "postgres", "host": "postgres", "port": 5432, "login": "${POSTGRES_USER}", "password": "${POSTGRES_PASSWORD}", "schema": "solnexus_mock"}'
   # Shared with the master below; local-only, never a real credential.
   GOOGLE_WORKSPACE_MASTER_API_TOKEN: local-mock-run-token-0123456789abcdef
+  # Failure alerts go to Mailpit (inbox at http://127.0.0.1:8025), never a real mailbox. Plain SMTP inside the compose
+  # network, so no STARTTLS and no login.
+  ALERT_SMTP_HOST: mailpit
+  ALERT_SMTP_PORT: "1025"
+  ALERT_SMTP_STARTTLS: "false"
+  ALERT_SMTP_USERNAME: ""
+  ALERT_SMTP_PASSWORD: ""
+  ALERT_FROM: solnexus-alerts@soltech.example.test
+  ALERT_TO: dev-team@soltech.example.test
+  ALERT_AIRFLOW_BASE_URL: http://localhost:8080
 
 services:
   api:
