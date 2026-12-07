@@ -47,8 +47,11 @@ def test_no_publication_and_stale_publication_are_honest(db, signed_in):
     db.execute(text("DELETE FROM app.pipeline_runs"))
     payload = signed_in.get("/api/v1/pipeline/status").json()
     assert payload["published_at"] is None and payload["last_run_status"] is None
-    # Every pipeline is listed even before its first run: Gmail ingest, calendar ingest (SNX-72), silver publish.
-    assert [p["pipeline"] for p in payload["pipelines"]] == ["calendar_ingest", "gmail_ingest", "silver_publish"]
+    # Every pipeline is listed even before its first run: Gmail ingest, calendar ingest (SNX-72), silver publish,
+    # and (migration 0034) conversation enrichment and gold publish.
+    assert [p["pipeline"] for p in payload["pipelines"]] == [
+        "calendar_ingest", "conversation_enrich", "gmail_ingest", "gold_publish", "silver_publish"
+    ]
     db.execute(
         text(
             """INSERT INTO app.pipeline_runs(pipeline,dag_id,airflow_run_id,status,finished_at,data_as_of)
