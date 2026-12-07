@@ -185,7 +185,8 @@ unit_tests:
         rows: |
           select null::uuid as raw_calendar_event_id, null::text as source_account_id,
                  null::text as source_calendar_id, null::text as source_event_id, null::text as source_etag,
-                 null::timestamptz as source_updated_at, null::text as event_status,
+                 null::timestamptz as source_updated_at, null::timestamptz as source_created_at,
+                 null::text as event_status,
                  null::text as external_participant_id, null::timestamptz as starts_at, null::timestamptz as ends_at,
                  null::text as event_timezone, null::timestamptz as ingested_at, null::boolean as is_calendly,
                  null::text as form_clinic_name, null::text as form_invitee_name, null::text as form_contact_number
@@ -213,7 +214,8 @@ unit_tests:
         rows: |
           select v.id::uuid as raw_calendar_event_id, v.account::text as source_account_id,
                  'primary'::text as source_calendar_id, v.event::text as source_event_id, v.etag::text as source_etag,
-                 v.updated::timestamptz as source_updated_at, v.status::text as event_status,
+                 v.updated::timestamptz as source_updated_at, null::timestamptz as source_created_at,
+                 v.status::text as event_status,
                  v.invitee::text as external_participant_id, v.starts::timestamptz as starts_at,
                  (v.starts::timestamptz + interval '30 minutes') as ends_at,
                  case when v.starts is not null then 'Asia/Manila' end::text as event_timezone,
@@ -334,7 +336,8 @@ unit_tests:
         rows: |
           select v.id::uuid as raw_calendar_event_id, 'test-mailbox'::text as source_account_id,
                  'primary'::text as source_calendar_id, v.event::text as source_event_id, v.etag::text as source_etag,
-                 v.updated::timestamptz as source_updated_at, 'confirmed'::text as event_status,
+                 v.updated::timestamptz as source_updated_at, null::timestamptz as source_created_at,
+                 'confirmed'::text as event_status,
                  'booker@example.test'::text as external_participant_id,
                  '2026-12-04 02:00:00+00'::timestamptz as starts_at, '2026-12-04 02:30:00+00'::timestamptz as ends_at,
                  'Asia/Manila'::text as event_timezone, v.updated::timestamptz as ingested_at, true as is_calendly,
@@ -416,7 +419,8 @@ unit_tests:
         rows: |
           select null::uuid as raw_calendar_event_id, null::text as source_account_id,
                  null::text as source_calendar_id, null::text as source_event_id, null::text as source_etag,
-                 null::timestamptz as source_updated_at, null::text as event_status,
+                 null::timestamptz as source_updated_at, null::timestamptz as source_created_at,
+                 null::text as event_status,
                  null::text as external_participant_id, null::timestamptz as starts_at, null::timestamptz as ends_at,
                  null::text as event_timezone, null::timestamptz as ingested_at, null::boolean as is_calendly,
                  null::text as form_clinic_name, null::text as form_invitee_name, null::text as form_contact_number
@@ -497,7 +501,8 @@ unit_tests:
         rows: |
           select null::uuid as raw_calendar_event_id, null::text as source_account_id,
                  null::text as source_calendar_id, null::text as source_event_id, null::text as source_etag,
-                 null::timestamptz as source_updated_at, null::text as event_status,
+                 null::timestamptz as source_updated_at, null::timestamptz as source_created_at,
+                 null::text as event_status,
                  null::text as external_participant_id, null::timestamptz as starts_at, null::timestamptz as ends_at,
                  null::text as event_timezone, null::timestamptz as ingested_at, null::boolean as is_calendly,
                  null::text as form_clinic_name, null::text as form_invitee_name, null::text as form_contact_number

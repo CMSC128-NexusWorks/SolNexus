@@ -18,5 +18,9 @@ select
     point_person,
     discovery_source,
     origin,
-    version
+    version,
+    -- Gold: the outcome of a closed clinic, and when the clinic row was created (filters rows after the snapshot).
+    close_outcome,
+    lost_reason,
+    created_at
 from {{ source('app', 'clinics') }}

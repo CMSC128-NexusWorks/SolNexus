@@ -27,3 +27,11 @@ sources:
           The current linked / needs_review decision per calendar EVENT (not per version), keyed by
           (source_account_id, source_calendar_id, source_event_id).
       - name: clinic_status_events
+        description: >
+          Status transitions for clinics and, since migration 0033, inquiries (exactly one of clinic_id and
+          inquiry_id). Close events carry outcome and lost_reason. Gold times the funnel from it.
+
+  - name: enrichment
+    description: Append-only LLM suggestions per Gmail thread (FR-13). Written by the enrich_conversations DAG.
+    tables:
+      - name: conversation_extractions

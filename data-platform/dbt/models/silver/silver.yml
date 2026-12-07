@@ -190,6 +190,10 @@ models:
         description: Latest scheduled start; a cancelled meeting keeps the time it was cancelled from.
       - name: booked_at
         description: The first version's Google "updated" time, when the booking appeared.
+      - name: created_at
+        description: >
+          Google's "created" time of the event: when the prospect booked. Null when no stored version carries it.
+          Gold times "Demo booked" from it, falling back to booked_at (gold-analytics-v1.md).
       - name: last_changed_at
         description: The latest version's Google "updated" time.
       - name: reschedule_count

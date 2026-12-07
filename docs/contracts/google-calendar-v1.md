@@ -150,6 +150,7 @@ latest `ingested_at`, then etag as a tie-break; a version without `source_update
 | `status` | `scheduled` (Google's `confirmed`), `tentative` or `cancelled` |
 | `starts_at`, `ends_at`, `event_timezone` | Latest scheduled time: the latest version that carries a start time. Google's minimal cancellation carries none, so a cancelled meeting keeps the time it was cancelled from |
 | `booked_at` | First stored version's `source_updated_at` (when the booking appeared) |
+| `created_at` | Earliest Google `created` time among the stored versions: when the prospect made the booking. Null if no version carries it. Gold times "Demo booked" from it (added for [gold-analytics-v1](gold-analytics-v1.md)) |
 | `last_changed_at` | Latest version's `source_updated_at` |
 | `reschedule_count` | Number of versions whose start time differs from the previous version's that carried one (a cancellation is not a reschedule) |
 | `is_calendly` | Suggestion derived from Calendly markers in the payload (`parsed_payload.calendly` present); not evidence |
