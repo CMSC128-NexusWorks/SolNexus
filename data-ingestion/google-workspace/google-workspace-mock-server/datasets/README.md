@@ -107,6 +107,11 @@ least one attendee outside SolTech's domains.
   saving starts and its UTC offset changes from `-08:00` to `-07:00`. Message `sent_at` values must carry an offset.
 - **Versions:** every event write gets the next calendar change number, a new `etag` and `updated` time. Seeded
   versions use `seeded_at` as their time, so seeding is deterministic.
+- **Booking times (optional):** an event's `booked_at` becomes its first version's `created`/`updated` instead of
+  `seeded_at`, and `cancelled_at` adds a second, cancelled version at that time (single events only). Seeded writes are
+  numbered in time order. A months-long history needs them: gold times "demo booked" from `created`, so without them
+  every booking would look booked on the seed day. A full sync never returns a booking cancelled before it, as in
+  Google.
 
 ## Adding or editing a dataset
 

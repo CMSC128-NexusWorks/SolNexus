@@ -378,6 +378,21 @@ class VirtualClockStartingAt:
         return self._start + timedelta(seconds=time.monotonic() - self._started_at)
 
 
+def seed_calendar_writes(dataset: MockDataset) -> list[tuple[datetime, Literal["book", "cancel"], DatasetEvent]]:
+    """Every seeded calendar write in time order: each booking at `booked_at` (else `seeded_at`), each cancellation at
+    `cancelled_at`.
+
+    Time order matters because change numbers (and so etags and sync-token positions) must grow with `updated`, as they
+    do in Google. The sort is stable, so events without booking times keep the file's order, as before.
+    """
+    writes: list[tuple[datetime, Literal["book", "cancel"], DatasetEvent]] = []
+    for event in dataset.calendar.events:
+        writes.append((event.booked_at or dataset.seeded_at, "book", event))
+        if event.cancelled_at is not None:
+            writes.append((event.cancelled_at, "cancel", event))
+    return sorted(writes, key=lambda write: write[0])
+
+
 class MockGoogleState:
     """Everything the mock serves: the mailbox, the calendar, OAuth tokens, injected faults, and progress through
     the scripted changes."""
@@ -417,8 +432,11 @@ class MockGoogleState:
 
             calendar_seed = self.dataset.calendar
             self.calendar = MockGoogleCalendar(calendar_seed.calendar_id, calendar_seed.owner, calendar_seed.time_zone)
-            for event in calendar_seed.events:
-                self.calendar.add_event(event, at=self.dataset.seeded_at)
+            for when, kind, event in seed_calendar_writes(self.dataset):
+                if kind == "book":
+                    self.calendar.add_event(event, at=when)
+                else:
+                    self.calendar.cancel_event(event.id, at=when)
 
             # Index of the next scripted change apply_next_scripted_change will apply.
             self.next_scripted_change_index = 0
