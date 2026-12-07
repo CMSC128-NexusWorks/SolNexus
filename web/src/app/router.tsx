@@ -1,6 +1,7 @@
 import { createBrowserRouter } from "react-router";
 
 import { AppShell } from "@/components/layout/app-shell";
+import { AnalyticsPage } from "@/features/analytics/analytics-page";
 import { LoginPage } from "@/features/auth/login-page";
 import { RequireAuth } from "@/features/auth/require-auth";
 import { ImportPage } from "@/features/imports/import-page";
@@ -21,6 +22,8 @@ export const routes = [
         children: [
           { index: true, element: <DashboardPage /> },
           { path: "leads/:clinicId", element: <LeadDetailPage /> },
+          // FR-15: conversion and reply-speed analytics. Due today stays the landing page.
+          { path: "analytics", element: <AnalyticsPage /> },
           { path: "imports", element: <ImportPage /> },
           { path: "imports/:batchId", element: <ImportResultPage /> },
           { path: "*", element: <NotFoundPage /> },

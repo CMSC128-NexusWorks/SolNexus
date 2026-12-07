@@ -83,5 +83,8 @@ src/
 | all                 | Loading / empty / error states | 08        | SNX-60         |
 | `/imports`          | Upload the lead workbook       | none      | SNX-62         |
 | `/imports/:batchId` | Import results                 | none      | SNX-62         |
+| `/analytics`        | Analytics (How are we doing?)  | none      | SNX-40, SNX-41 |
+
+Analytics has no wireframe: its sections and rules come from `docs/contracts/gold-analytics-v1.md`, and its charts are plain SVG/HTML (no chart library) so they render and test in jsdom. Lead detail also shows the AI summary (SNX-38), labelled as an unverified suggestion.
 
 Wireframes are in `docs/wireframes/` and in the Figma file "SolTech Leads — Phase 1 Wireframes".
