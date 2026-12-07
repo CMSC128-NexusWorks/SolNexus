@@ -6,6 +6,7 @@ import { LeadTable } from "./lead-table";
 import { ConfirmClinic } from "./confirm-clinic";
 import { ConfirmFromBooking } from "./confirm-from-booking";
 import { MeetingsList } from "./meetings-list";
+import { InsightCard } from "./insight";
 
 /**
  * History paginates separately and retains the originating list's filters. Meetings (SNX-75) sit in the same history
@@ -35,6 +36,7 @@ export function LeadDetailPage() {
       )}
       <DataState pending={lead.isPending} error={lead.error} retry={() => void lead.refetch()} />
       {lead.data && <LeadTable rows={[lead.data]} empty="Lead not found." />}
+      {lead.data && <InsightCard insight={lead.data.insight} />}
       {clinicId && <MeetingsList leadId={clinicId} />}
       <section aria-labelledby="history-heading" className="grid gap-3">
         <h2 id="history-heading" className="text-lg font-semibold">

@@ -20,6 +20,7 @@ import { DataState } from "./data-state";
 import { FieldSelect } from "./field-select";
 import { acceptChanges, acceptReason, SUGGESTED_ACTIONS, WAITING_ON_LABELS } from "./follow-up";
 import { useLeadUpdate, useRefreshLeads, useSuggestedLeads } from "./queries";
+import { UrgencyBadge } from "./insight";
 
 /**
  * Suggested follow-ups (SNX-75, docs/contracts/lead-follow-up-v1.md): leads whose evidence suggests an action, beside
@@ -89,6 +90,7 @@ export function SuggestedFollowUps() {
                           <div className="text-muted-foreground">Proposed · from booking form</div>
                         )}
                         {row.contact_person && <div>{row.contact_person}</div>}
+                        <UrgencyBadge insight={row.insight} />
                       </TableCell>
                       <TableCell className="p-3">
                         <div className="font-medium">{SUGGESTED_ACTIONS[action].label}</div>
