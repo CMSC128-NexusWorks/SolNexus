@@ -16,6 +16,7 @@ import type {
   PipelineStatus,
 } from "@/lib/api/types";
 
+import { mockAtRisk, mockOverview, mockResponseTimes, type AnalyticsMockState } from "./analytics";
 import { getMockScenario } from "./scenarios";
 import { MOCK_CREDENTIALS } from "./credentials";
 import {
@@ -82,6 +83,16 @@ function validation(field: string, reason: string) {
     },
     { status: 422 },
   );
+}
+
+/** Which analytics the mock serves: before gold's first build, nearly no data yet, or the full synthetic story. */
+function analyticsState(): AnalyticsMockState {
+  const scenario = getMockScenario();
+  return scenario === "analytics-empty"
+    ? "empty"
+    : scenario === "analytics-insufficient"
+      ? "insufficient"
+      : "normal";
 }
 
 // A mock read must not advance publication time any more than a real read does.
@@ -186,6 +197,25 @@ function recountMockImport() {
 }
 
 export const handlers = [
+  // Gold analytics (FR-15). Ranges mirror the API's Query limits, so a bad request gets the same 422.
+  ...(
+    [
+      ["/analytics/overview", "months", 6, 1, 12, mockOverview],
+      ["/analytics/response-times", "weeks", 26, 4, 52, mockResponseTimes],
+      ["/analytics/at-risk", "limit", 20, 1, 100, mockAtRisk],
+    ] as const
+  ).map(([path, name, fallback, min, max, build]) =>
+    http.get(api(path), async ({ request }) => {
+      if (!mockSessionUser()) return unauthorized();
+      const failure = await readFailure();
+      if (failure) return failure;
+      const raw = new URL(request.url).searchParams.get(name);
+      const value = raw === null ? fallback : Number(raw);
+      if (!Number.isInteger(value) || value < min || value > max)
+        return validation(name, `Use a whole number from ${min} to ${max}`);
+      return HttpResponse.json(build(value, new Date(publishedSnapshot), analyticsState()));
+    }),
+  ),
   http.get(api("/pipeline/status"), async () => {
     if (!mockSessionUser()) return unauthorized();
     const failure = await readFailure();

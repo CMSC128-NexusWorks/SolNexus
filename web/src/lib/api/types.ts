@@ -368,3 +368,153 @@ export interface FieldReviewResolution {
   clinic_version: number;
 }
 
+// --- Gold analytics (FR-15, docs/contracts/gold-analytics-v1.md "API") ---
+
+/** Gold's publication: when it was swapped in, and the silver snapshot (`as_of`) its numbers describe. */
+export interface AnalyticsPublication {
+  published_at: string | null;
+  as_of: string | null;
+  last_run_status: PipelineStatus["last_run_status"];
+  is_stale: boolean;
+  stale_after_minutes: number;
+}
+
+/** The settings gold was built with (gold.build_info). `deal_value_php` is illustrative, never real revenue. */
+export interface AnalyticsSettings {
+  as_of: string;
+  built_at: string;
+  business_timezone: string;
+  business_day_start_hour: number;
+  business_day_end_hour: number;
+  /** ISO weekday of the last business day (6 = Saturday). */
+  business_last_isodow: number;
+  response_target_business_hours: number;
+  deal_value_php: number;
+  speed_to_lead_maturity_days: number;
+  kpi_period_days: number;
+}
+
+export type KpiMetric =
+  | "new_leads"
+  | "median_first_response_hours"
+  | "share_within_target"
+  | "demo_booking_rate"
+  | "win_rate"
+  | "revenue_won_php";
+export interface Kpi {
+  metric: KpiMetric;
+  unit: "count" | "business_hours" | "ratio" | "php_illustrative";
+  higher_is_better: boolean;
+  /** Null means unknown (e.g. no leads in the period), never zero. */
+  current_value: number | null;
+  previous_value: number | null;
+}
+
+export type FunnelStage = "contacted" | "demo_booked" | "demo_held" | "proposal_sent" | "won";
+/** First-touch channel of a lead journey; "all" is every channel together. */
+export type JourneyChannel = "all" | "calendly" | "email" | "outreach";
+export interface FunnelRow {
+  channel: JourneyChannel;
+  stage_number: number;
+  stage: FunnelStage;
+  /** Leads of the window's cohorts that reached this stage or beyond. */
+  reached: number;
+  rate_of_cohort: number | null;
+  rate_from_previous: number | null;
+}
+export interface ChannelComparison {
+  channel: Exclude<JourneyChannel, "all">;
+  leads: number;
+  demo_booked: number;
+  won: number;
+  demo_booking_rate: number | null;
+  win_rate: number | null;
+}
+export type SpeedBucket =
+  "under_1h" | "1h_to_4h" | "4h_to_1_business_day" | "over_1_business_day" | "no_reply";
+export interface SpeedToLeadRow {
+  bucket_order: number;
+  bucket: SpeedBucket;
+  channel: JourneyChannel;
+  /** Mature journeys only: closed, or first contact at least the maturity period ago. */
+  journeys: number;
+  won: number;
+  lost: number;
+  win_rate: number | null;
+}
+export interface LostReasonCount {
+  lost_reason: LostReason | null;
+  journeys: number;
+}
+export interface ObjectionCount {
+  objection: Objection;
+  journeys: number;
+  lost_journeys: number;
+  won_journeys: number;
+  open_journeys: number;
+}
+export interface HeatmapCell {
+  /** ISO weekday, 1 = Monday, in the business timezone. */
+  isodow: number;
+  hour: number;
+  first_contacts: number;
+  inbound_messages: number;
+}
+export interface CoverageCheck {
+  check_name: string;
+  description: string;
+  affected: number;
+}
+export interface AnalyticsOverview {
+  publication: AnalyticsPublication;
+  /** True only on the synthetic demo stack: show a "Demo data (synthetic)" badge. */
+  is_demo_data: boolean;
+  /** Null until gold's first publication; every list is then empty. */
+  settings: AnalyticsSettings | null;
+  window_start_month: string | null;
+  kpis: Kpi[];
+  kpi_period: { period_start: string; period_end: string; previous_start: string } | null;
+  funnel: FunnelRow[];
+  channels: ChannelComparison[];
+  speed_to_lead: SpeedToLeadRow[];
+  lost_reasons: LostReasonCount[];
+  objections: ObjectionCount[];
+  heatmap: HeatmapCell[];
+  coverage: CoverageCheck[];
+}
+export interface ResponseTimeWeek {
+  week_start: string;
+  channel: JourneyChannel;
+  turns: number;
+  answered: number;
+  unanswered: number;
+  median_business_seconds: number | null;
+  p90_business_seconds: number | null;
+  median_wall_seconds: number | null;
+  p90_wall_seconds: number | null;
+  share_within_target: number | null;
+  target_business_seconds: number;
+}
+export interface ResponseTimesPage {
+  publication: AnalyticsPublication;
+  items: ResponseTimeWeek[];
+}
+export interface AtRiskLead {
+  record_type: RecordType;
+  lead_id: string;
+  /** Null for an inquiry whose clinic name is still unknown. */
+  display_name: string | null;
+  contact_person: string | null;
+  channel: JourneyChannel | "imported";
+  current_stage: FunnelStage;
+  waiting_since: string;
+  waited_business_seconds: number;
+  waited_wall_seconds: number;
+  target_business_seconds: number;
+  /** Illustrative (the configured deal value), never a quoted price. */
+  illustrative_value_php: number;
+}
+export interface AtRiskPage {
+  publication: AnalyticsPublication;
+  items: AtRiskLead[];
+}

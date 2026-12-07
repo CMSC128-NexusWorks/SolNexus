@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.analytics.router import router as analytics_router
 from app.auth.dependencies import require_staff
 from app.auth.router import router as auth_router
 from app.core.config import settings
@@ -38,4 +39,5 @@ app.include_router(auth_router, prefix="/api/v1")
 protected = APIRouter(prefix="/api/v1", dependencies=[Depends(require_staff)])
 protected.include_router(imports_router)
 protected.include_router(leads_router)
+protected.include_router(analytics_router)
 app.include_router(protected)

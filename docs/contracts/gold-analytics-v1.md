@@ -154,6 +154,18 @@ empty and `published_at` is null, so the dashboard says "analytics not built yet
 `is_demo_data` is true only when the server runs with `DEMO_DATA_LABEL=true` (the synthetic demo stack); the dashboard
 then shows a "Demo data (synthetic)" badge.
 
+How the API reads gold:
+
+- **The window** (`months`) is counted back from the month of gold's `as_of`, in the business timezone. The funnel
+  sums each stage's `journeys_reached` over the window's cohorts, then derives `rate_of_cohort` and
+  `rate_from_previous` from those sums. `channels` (calendly, email, outreach) is read from the same rows: leads, demos
+  booked and won per first-touch channel. Medians are not re-aggregated across months, so the overview has none.
+- **One statement per response.** Each endpoint reads gold in a single SQL statement, so a gold swap mid-request
+  never mixes two builds.
+- `kpis` carry `metric`, `unit`, `higher_is_better`, `current_value` and `previous_value`; their shared windows are
+  in `kpi_period`. A null value is unknown, never 0.
+- After a publication, a missing gold table answers `503 data_unavailable`, never a 500 with SQL in it.
+
 Examples: [fixtures/phase1-api-examples-v1.json](fixtures/phase1-api-examples-v1.json) (`analytics_*` keys).
 
 ## Out of scope for v1

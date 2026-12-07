@@ -104,6 +104,8 @@ services:
       API_HOST: ${API_HOST}
       API_PORT: ${API_PORT}
       PIPELINE_STALE_AFTER_MINUTES: ${PIPELINE_STALE_AFTER_MINUTES:-120}
+      # Labels analytics as synthetic demo data; only the demo overlay sets it true.
+      DEMO_DATA_LABEL: ${DEMO_DATA_LABEL:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
     ports:
