@@ -115,5 +115,9 @@ suggestion itself changes only when the evidence does, at the next silver public
 - Business hours and holidays: thresholds are elapsed time.
 - Changing the Due today rule or `last_contact_at`: meetings and suggestions do not change them
   ([calendar contract, open decisions](google-calendar-v1.md#open-decisions)).
-- Closing inquiries (a staff action, SNX-75) and the "Suggested follow-ups" view (SNX-75).
-- An LLM-written suggestion (Phase 2 enrichment may *add* a suggestion, never replace these rules).
+- Closing inquiries (a staff action, SNX-75) and the "Suggested follow-ups" view (SNX-75). *Since December 8, 2026,
+  accepting a `suggest_close` suggestion closes the lead as **lost** with reason `no_response`
+  ([gold contract](gold-analytics-v1.md)); an inquiry is closed through `POST /api/v1/inquiries/{id}/close`.*
+- An LLM-written suggestion (Phase 2 enrichment may *add* a suggestion, never replace these rules). Since December 8,
+  2026, the AI summary ([conversation-enrichment-v1](conversation-enrichment-v1.md)) is shown next to these rules and
+  never changes `suggested_action`.
