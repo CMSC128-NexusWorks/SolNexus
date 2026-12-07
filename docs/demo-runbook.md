@@ -62,6 +62,7 @@ alert arrives after the last retry, and none arrives for the retries before it. 
 | Analytics shows the stale note | Gold is older than silver. Same fix as above. Every section still shows the last good numbers. |
 | No AI summaries | `GEMINI_API_KEY` is not set, or the free tier's quota ran out. Say so: it is an optional layer, and the rules-based follow-ups still work. |
 | No alert email | The final retry has not happened yet (20-25 minutes after the break). Check the `ingest_email` run in Airflow: its task should be *up for retry*. |
+| The mock's health shows `"dataset": "synthetic_soltech"` | A test command (`docker compose --profile test run …`) recreated the shared mock container with the default settings, which also clears an injected fault. Run `docker compose -f compose.yaml -f compose.mock.yaml -f compose.demo.yaml --profile mock up -d`. Don't run the test services while the demo is up. |
 | Anything else | Rerun `demo/bootstrap.sh`: it skips what is done. |
 
 ## Start again from zero
