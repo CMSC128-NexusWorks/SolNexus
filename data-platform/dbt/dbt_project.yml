@@ -49,3 +49,15 @@ models:
       # A plain `dbt build` still targets silver directly, for local development.
       +schema: "{{ var('silver_schema', 'silver') }}"
       +materialized: table
+    gold:
+      # Built after each silver publication into gold_build (--vars '{gold_schema: gold_build}') and swapped in by
+      # transform_silver_to_gold, exactly as silver is. Plain tables only, never views: silver's swap drops
+      # silver_previous with CASCADE, and a gold view on silver would be dropped with it.
+      +schema: "{{ var('gold_schema', 'gold') }}"
+      +materialized: table
+      +tags: ["gold"]
+      intermediate:
+        # Journey attribution (int_*) is materialised as tables, not ephemeral CTEs, for two reasons: dbt can unit-test
+        # only materialised models, and an operator can query why a message landed in a journey. They are internal:
+        # the API reads only the marts documented in gold-analytics-v1.md.
+        +materialized: table
