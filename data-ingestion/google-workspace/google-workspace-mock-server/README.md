@@ -99,6 +99,7 @@ Validated at startup. Every problem is reported at once, grouped by variable wit
 | `MOCK_RESPONSE_DELAY_MS` | `0` | Delay before every Google-shaped response (0–30000) |
 | `MOCK_ACCESS_TOKEN_TTL_SECONDS` | `3600` | Access token lifetime (1–86400); short values exercise refresh |
 | `MOCK_OAUTH_GRANTED_SCOPES` | `gmail.readonly` + `calendar.events.readonly` | What the fake refresh token was consented for (full scope URLs, space- or comma-separated) |
+| `MOCK_TIME_SHIFT` | `none` | `none`: the dataset's own dates, clock starting at its `seeded_at` (tests rely on this). `whole_weeks`: move the whole dataset forward by whole weeks so it ends in the current week, keeping every weekday and local time, and run on the real clock. The demo uses it ([mock_time_shift.py](mock_time_shift.py)); `/_mock/health` shows the shifted `seeded_at` |
 
 ## Data and time
 

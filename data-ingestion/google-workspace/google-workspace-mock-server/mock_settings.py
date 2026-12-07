@@ -29,6 +29,10 @@ DATASETS_DIR = Path(__file__).resolve().parent / "datasets"
 DEFAULT_DATASET = "synthetic_soltech"
 # A bare name (no slashes or dots), so MOCK_DATASET can only pick a file inside DATASETS_DIR.
 DATASET_NAME_PATTERN = re.compile(r"^[a-z0-9_]+$")
+# none: the dataset's own dates, with the mock's clock starting at seeded_at (tests rely on that).
+# whole_weeks: move the dataset forward by whole weeks so it ends in the current week, and run on the real clock
+# (mock_time_shift.py). For the demo, which must look current on presentation day.
+ALLOWED_TIME_SHIFTS = ("none", "whole_weeks")
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,8 @@ class MockServerSettings:
     # What the fake refresh token was consented for. Leaving out the Calendar scope simulates a mailbox that
     # was authorized for Gmail only and never re-consented for Calendar.
     granted_scopes: tuple[str, ...] = DEFAULT_GRANTED_SCOPES
+    # MOCK_TIME_SHIFT: one of ALLOWED_TIME_SHIFTS.
+    time_shift: str = "none"
 
     @property
     def dataset_path(self) -> Path:
@@ -141,6 +147,16 @@ def collect_settings_or_errors(
             )
         )
 
+    time_shift = environ.get("MOCK_TIME_SHIFT", "none").strip().lower()
+    if time_shift not in ALLOWED_TIME_SHIFTS:
+        problems.append(
+            StartupProblem(
+                variable="MOCK_TIME_SHIFT",
+                problem=f"got {ascii(time_shift)}; must be one of: {', '.join(ALLOWED_TIME_SHIFTS)}",
+                fix="set MOCK_TIME_SHIFT=whole_weeks to move the dataset to the current week, or leave it unset.",
+            )
+        )
+
     if problems:
         return None, problems
     return (
@@ -151,6 +167,7 @@ def collect_settings_or_errors(
             response_delay_ms=response_delay_ms,
             access_token_ttl_seconds=access_token_ttl_seconds,
             granted_scopes=granted_scopes,
+            time_shift=time_shift,
         ),
         [],
     )

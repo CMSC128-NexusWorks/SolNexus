@@ -23,7 +23,12 @@ def test_health_reports_ok_and_which_environment_this_mock_is():
     response = client.get("/_mock/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "environment": "ci", "dataset": "synthetic_soltech"}
+    assert response.json() == {
+        "status": "ok",
+        "environment": "ci",
+        "dataset": "synthetic_soltech",
+        "seeded_at": "2026-11-20T00:00:00+00:00",
+    }
 
 
 def test_unknown_path_answers_with_the_error_envelope():

@@ -112,6 +112,9 @@ least one attendee outside SolTech's domains.
   numbered in time order. A months-long history needs them: gold times "demo booked" from `created`, so without them
   every booking would look booked on the seed day. A full sync never returns a booking cancelled before it, as in
   Google.
+- **Moving to the current week:** with `MOCK_TIME_SHIFT=whole_weeks` every time in the file (and every scripted change,
+  including occurrence IDs) moves forward by whole weeks so the data ends in the current week. Write datasets with
+  that in mind: put dates in times only, never in subjects or bodies ("Thursday's demo", not "the Dec 3 demo").
 
 ## Adding or editing a dataset
 
