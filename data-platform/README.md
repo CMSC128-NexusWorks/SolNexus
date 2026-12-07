@@ -131,6 +131,11 @@ Make things happen in the mock, then trigger the two ingest DAGs again:
 
 `$MOCK down` stops everything and keeps the data. The dev database is never touched.
 
+**The demo stack** adds [compose.demo.yaml](../compose.demo.yaml) on top: its own `solnexus_demo` database, the
+generated six-month `soltech_demo` dataset moved to the current week, and the staff history replayed at its original
+times, so gold has six months to measure. `demo/bootstrap.sh` does every step above for it; see the
+[demo runbook](../docs/demo-runbook.md).
+
 ## What silver holds
 
 | Table | One row per | Built from |
@@ -209,7 +214,7 @@ SOLNEXUS_TEST_DATABASE_URL="postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@postg
   docker compose --profile test run --rm airflow-tests
 ```
 
-**dbt's own tests** (schema tests, singular tests in `dbt/tests/`, and unit tests in `dbt/models/silver/_unit_tests.yml`, which feed each model synthetic inputs) are not in CI yet. Run them against the same throwaway database, building into a schema of your own and dropping it afterwards:
+**dbt's own tests** (schema tests, singular tests in `dbt/tests/`, and unit tests in `dbt/models/silver/_unit_tests.yml`, which feed each model synthetic inputs) run in CI's **dbt** job on an empty database: it proves every model compiles and builds and every unit test passes, while the data tests on real rows run inside each silver and gold DAG run. To run them yourself on rows, use the same throwaway database, building into a schema of your own and dropping it afterwards:
 
 ```bash
 docker compose run --rm --no-deps -e POSTGRES_DB=solnexus_ingest_test --entrypoint bash airflow-scheduler \
