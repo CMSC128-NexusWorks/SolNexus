@@ -1,5 +1,6 @@
 import { screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { describe, it, expect } from "vitest";
 import { renderApp } from "@/test/render";
 import { setMockScenario } from "@/mocks/scenarios";
@@ -7,6 +8,7 @@ import { MOCK_LEADS } from "@/mocks/data";
 import { getPipelineStatus, getLeads, updateLead } from "@/lib/api/leads";
 import { setMockSession } from "@/mocks/handlers";
 import { MOCK_USER } from "@/mocks/data";
+import { server } from "@/mocks/server";
 
 /** These tests follow visible outcomes, including the mock controls' real HTTP failure responses. */
 describe("review regressions", () => {
@@ -70,6 +72,27 @@ describe("review regressions", () => {
       (await screen.findAllByRole("link", { name: "Harborview Clinic" })).length,
     ).toBeGreaterThan(0);
     expect((await getPipelineStatus()).last_run_status).toBe("failed");
+  });
+  it("does not warn about lead data when only AI enrichment or analytics failed", async () => {
+    setMockSession(MOCK_USER);
+    const status = await getPipelineStatus();
+    server.use(
+      http.get("*/api/v1/pipeline/status", () =>
+        HttpResponse.json({
+          ...status,
+          pipelines: status.pipelines.map((row) =>
+            row.pipeline === "gold_publish" || row.pipeline === "conversation_enrich"
+              ? { ...row, last_run_status: "failed" }
+              : row,
+          ),
+        }),
+      ),
+    );
+    renderApp();
+    expect(
+      (await screen.findAllByRole("link", { name: "Harborview Clinic" })).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText("A pipeline run failed")).toBeNull();
   });
   it("warns when the pipeline snapshot is stale", async () => {
     setMockScenario("pipeline-stale");

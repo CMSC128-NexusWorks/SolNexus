@@ -160,7 +160,14 @@ export interface PipelineStatus extends Publication {
   is_stale: boolean;
   stale_after_minutes: number;
   pipelines: {
-    pipeline: "gmail_ingest" | "calendar_ingest" | "silver_publish";
+    // One row per pipeline, even before its first run. conversation_enrich and gold_publish are the Phase 2
+    // AI-insight and analytics pipelines (December 8, 2026).
+    pipeline:
+      | "gmail_ingest"
+      | "calendar_ingest"
+      | "silver_publish"
+      | "conversation_enrich"
+      | "gold_publish";
     last_run_status: PipelineStatus["last_run_status"];
     last_run_started_at: string | null;
     last_run_finished_at: string | null;

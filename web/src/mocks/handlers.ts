@@ -200,9 +200,12 @@ export const handlers = [
       last_run_status: status,
       is_stale: scenario === "pipeline-stale",
       stale_after_minutes: 120,
-      // Every pipeline the API lists (one row each, even before a first run): both ingests, then the publish.
+      // Every pipeline the API lists (one row each, even before a first run), in the API's alphabetical order:
+      // both ingests, AI enrichment and gold analytics, then the silver publish.
       pipelines: [
-        ...(["calendar_ingest", "gmail_ingest"] as const).map((pipeline) => ({
+        ...(
+          ["calendar_ingest", "conversation_enrich", "gmail_ingest", "gold_publish"] as const
+        ).map((pipeline) => ({
           pipeline,
           last_run_status: "succeeded" as const,
           last_run_started_at: published,
