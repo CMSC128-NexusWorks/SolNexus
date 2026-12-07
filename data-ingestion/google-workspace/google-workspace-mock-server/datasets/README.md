@@ -97,6 +97,23 @@ least one attendee outside SolTech's domains.
 | 4 | `cancel_event` `evt-northpoint-golive-weekly_20261216T060000Z` | Cancelling one occurrence leaves the rest of the series |
 | 5 | `add_event` Sunrise demo | A booking from the same person as new mail (one inquiry, not two) |
 
+## `soltech_demo.json`: the six-month demo dataset
+
+The final-presentation demo's mailbox and calendar (SNX-67): about 155 invented leads over 26 weeks, around 900
+messages and 130 meetings (demo bookings and onboarding visits), plus newsletters, vendor invoices, internal mail,
+Calendly notifications and spam that the master must skip.
+
+- **Generated, never edited by hand.** `python demo/generate_soltech_demo.py` writes it together with
+  `demo/soltech_demo_history.json` (the staff actions over the same months). CI runs it with `--check`, so a change
+  to the generator without regenerating fails the build.
+- **Its story is designed:** SolTech replies slowly in weeks 1 to 13 and fast in weeks 14 to 26, and faster first
+  replies win more often. The presentation calls it illustrative synthetic data.
+- **It is meant to be shifted:** the demo stack sets `MOCK_TIME_SHIFT=whole_weeks`, so the history ends in the current
+  week. Subjects and bodies contain weekday names but no dates.
+- **Bookings carry `booked_at`** (and a few `cancelled_at`), so gold sees when each demo was booked.
+
+How the demo uses it: [docs/demo-runbook.md](../../../../docs/demo-runbook.md).
+
 ## How the mock turns the file into Google data
 
 - **Recurring events** are stored as expanded occurrences, never as the series itself, because the master reads with
