@@ -4,26 +4,28 @@ The batch side of SolNexus, laid out like the Glynac Airflow platform: DAGs and 
 root, the dbt project in [dbt/](dbt), both run by the project's Airflow image. Source connectors are not
 here: they live in [data-ingestion/](../data-ingestion/README.md), and the platform only orchestrates them.
 
-Three DAGs run the Phase 1 pipeline (SNX-33, SNX-72):
+Three DAGs run the Phase 1 pipeline (SNX-33, SNX-72); two more add Phase 2 gold analytics and AI insights (SNX-67):
 
 | DAG | Schedule (Asia/Manila) | Does |
 |---|---|---|
 | `ingest_email` | Hourly at :00 (`GMAIL_SYNC_SCHEDULE`) | Asks the Google Workspace master for a Gmail scan over HTTP and waits for it (SNX-70). The scan copies the mailbox into `bronze.raw_messages` (SNX-32), opens an unknown-name inquiry for each inbound first contact, and never links a message to a clinic without a staff-confirmed source identity |
 | `ingest_calendar` | Hourly at :15 (`CALENDAR_SYNC_SCHEDULE`) | Asks the master for a Google Calendar scan and waits for it (SNX-72). The scan stores every version of each booking with an external attendee in `bronze.raw_calendar_events`, resolves each event through the Gmail identity of its Calendly invitee, and opens (or joins) a "Clinic name unknown" inquiry for an unknown one. Its own DAG, so a Gmail outage does not stop bookings |
-| `transform_bronze_to_silver` | After every successful `ingest_email` **or** `ingest_calendar` run, plus hourly at :30 (`SILVER_REFRESH_SCHEDULE`) | `build_silver` runs `dbt build --selector silver` into `silver_build` as of the run's snapshot time. `publish_silver` swaps it in as `silver` (`interactions`, `meetings`, `leads`), records the publication and emits `SILVER_PUBLISHED` |
+| `transform_bronze_to_silver` | After every successful `ingest_email` **or** `ingest_calendar` run or new AI insights (`ENRICHMENT_UPDATED`), plus hourly at :30 (`SILVER_REFRESH_SCHEDULE`) | `build_silver` runs `dbt build --selector silver` into `silver_build` as of the run's snapshot time. `publish_silver` swaps it in as `silver` (`interactions`, `meetings`, `leads`), records the publication and emits `SILVER_PUBLISHED` |
 | `transform_silver_to_gold` | After every silver publication (`SILVER_PUBLISHED`) | `build_gold` runs `dbt build --selector gold` into `gold_build` as of **silver's** snapshot time, rebuilding if a newer silver lands mid-build. `publish_gold` swaps it in as `gold` (funnel, response times, KPIs: [gold analytics](../docs/contracts/gold-analytics-v1.md)) and records `gold_publish`. A gold failure never touches silver |
+| `enrich_conversations` | After every silver publication (`SILVER_PUBLISHED`) | Sends each lead's changed Gmail threads to the LLM (Gemini free tier, synthetic data only, for now) and stores one validated insight per thread in `enrichment.conversation_extractions` ([conversation enrichment](../docs/contracts/conversation-enrichment-v1.md)). Unchanged threads are never re-sent. **Skipped** with no `GEMINI_API_KEY` or nothing new; on new insights it emits `ENRICHMENT_UPDATED` so silver shows them |
 
 Each DAG allows one active run at a time. The hourly silver run keeps spreadsheet imports and staff edits flowing into silver while both ingestions are down. The schedules are proposed defaults and still need team approval. The DAGs only orchestrate. The Gmail and Calendar connector is a separate service, the [Google Workspace master](../data-ingestion/google-workspace/google-workspace-master-service/README.md): it holds the Google token and writes bronze, and Airflow calls its scan API without importing its code or seeing Google credentials.
 
 | Module (`include/solnexus_ingest/`) | Job |
 |---|---|
 | `core/runs.py` | Run status in `app.pipeline_runs`: `running` at task start, `retrying` / `failed` from task callbacks, `succeeded` with the work |
-| `core/orchestration.py` | Names the DAGs share: warehouse connection, the `GMAIL_BRONZE`, `CALENDAR_BRONZE` and `SILVER_PUBLISHED` datasets, the schedule timezone |
+| `core/orchestration.py` | Names the DAGs share: warehouse connection, the `GMAIL_BRONZE`, `CALENDAR_BRONZE`, `SILVER_PUBLISHED` and `ENRICHMENT_UPDATED` datasets, the schedule timezone |
 | `core/publication.py` | The build-and-swap both dbt layers use: run dbt with a selector, stamp the passing build, swap the schema in with its run record in one transaction, under a per-layer advisory lock |
 | `ingest_tasks.py` | The task body both ingest DAGs run: mark the run, scan on the master, record counts, fail at once when a person must act |
 | `master_scans.py` | Client for the master's scan API: start or adopt a scan, poll it, and turn the outcome into "retry later" or "needs an operator" |
 | `silver.py` | Silver's publication: `silver_build`, the snapshot time and any follow-up threshold overrides |
 | `gold.py` | Gold's publication: `gold_build`, silver's snapshot time, the mid-build race check and any `GOLD_*` setting overrides |
+| `enrichment/` | FR-13 insights: thread selection and hashing (`select_threads.py`), the provider-neutral `ConversationExtractor` and the Gemini adapter, settings with the synthetic-only guard, the run loop (`run.py`) and the SNX-24 evaluation (`evaluate.py`) |
 
 ## How a run works
 

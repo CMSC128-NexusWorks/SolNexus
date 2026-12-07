@@ -25,6 +25,7 @@ from airflow.timetables.trigger import CronTriggerTimetable
 
 from solnexus_ingest.core.orchestration import (
     CALENDAR_BRONZE,
+    ENRICHMENT_UPDATED,
     GMAIL_BRONZE,
     SCHEDULE_TIMEZONE,
     SILVER_PUBLISHED,
@@ -47,7 +48,8 @@ callbacks = airflow_failure_callbacks(SILVER_PUBLISH)
         timetable=CronTriggerTimetable(FALLBACK_SCHEDULE, timezone=SCHEDULE_TIMEZONE),
         # `|`, not a list: a list waits until ALL datasets update, so a Gmail-only hour would never rebuild silver.
         # Silver rebuilds after either ingest (architecture decision 3: one ingest DAG per source).
-        datasets=(GMAIL_BRONZE | CALENDAR_BRONZE),
+        # New AI insights (ENRICHMENT_UPDATED, FR-13) also rebuild silver, so the dashboard shows them.
+        datasets=(GMAIL_BRONZE | CALENDAR_BRONZE | ENRICHMENT_UPDATED),
     ),
     catchup=False,
     # Two runs would build into and swap the same staging schema. Later triggers queue instead.
