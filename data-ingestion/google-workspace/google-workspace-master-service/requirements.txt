@@ -1,0 +1,12 @@
+# Runtime dependencies of the Google Workspace master service, pinned exactly so every build behaves the same.
+# google-auth, requests and psycopg2-binary: the versions the contract tests run against.
+google-auth==2.63.1
+requests==2.34.2
+psycopg2-binary==2.9.13
+# The HTTP service (SNX-70), the same versions as the API and the mock Google server.
+fastapi==0.165.0
+starlette==1.10.0
+uvicorn==0.54.0
+# IANA time zone data for zoneinfo (SNX-72): all-day calendar events start at midnight in their time zone, which must
+# not depend on the host OS having tz files. The same version as the mock Google server.
+tzdata==2026.6

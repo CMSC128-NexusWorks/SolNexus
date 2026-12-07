@@ -1,0 +1,212 @@
+version: 2
+
+# Keys and rules come from docs/database.md "Silver contract" and phase1-data-api-v1.md.
+models:
+  - name: interactions
+    description: >
+      One row per bronze message. clinic_id is set only when the message's resolution is
+      'linked' and an active exact source-key mapping points to the same clinic.
+    columns:
+      - name: raw_message_id
+        description: Bronze message ID; traces every interaction to its raw evidence.
+        tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: source('bronze', 'raw_messages')
+                field: raw_message_id
+      - name: source_channel
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['gmail']
+      - name: direction
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['inbound', 'outbound']
+      - name: event_at
+        description: Provider event time. Null when the provider gave none; never filled from ingested_at.
+      - name: resolution_status
+        description: "'linked', 'needs_review', or null while the message awaits the resolution job."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['linked', 'needs_review']
+      - name: is_linked
+        description: True only when both link checks pass. A 'linked' resolution with is_linked false is a stale link awaiting re-check.
+        tests:
+          - not_null
+      - name: clinic_id
+        description: Set only when is_linked; null rows stay available for staff review.
+        tests:
+          - relationships:
+              arguments:
+                to: source('app', 'clinics')
+                field: clinic_id
+      - name: mapping_id
+        description: The active source-identity mapping that confirmed the link.
+        tests:
+          - relationships:
+              arguments:
+                to: source('app', 'clinic_source_identities')
+                field: mapping_id
+      - name: inquiry_id
+        description: >
+          The open inquiry with the message's exact identity key, when the message is not linked to a clinic
+          (lead follow-up contract). Never set together with clinic_id.
+        tests:
+          - relationships:
+              arguments:
+                to: source('app', 'lead_inquiries')
+                field: inquiry_id
+      - name: topic
+        description: Parser suggestion for the message topic. Null until baseline rules are approved.
+      - name: derived_status_code
+        description: Parser status suggestion. Never changes app.clinics or creates a status event.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['contacted', 'proposal_sent', 'awaiting_demo', 'follow_up_needed', 'closed']
+      - name: derived_next_action_date
+        description: Parser next-action date suggestion. Never changes app.clinics.next_action_date.
+      - name: parser_version
+        description: Rule set that produced topic/derived_status_code/derived_next_action_date; null when no parser ran.
+
+  - name: leads
+    description: >
+      One row per confirmed clinic or open inquiry, unique on (record_type, lead_id).
+      Operational fields come from app unchanged; activity columns count only linked interactions.
+      Activity columns are a snapshot as of this run: a link revoked after it still counts until
+      the next run (see docs/database.md, Silver contract).
+    columns:
+      - name: lead_id
+        description: The clinic_id or inquiry_id, depending on record_type.
+        tests:
+          - not_null
+      - name: record_type
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['clinic', 'inquiry']
+      - name: clinic_id
+        description: Set for clinics; null for inquiries.
+        tests:
+          - relationships:
+              arguments:
+                to: source('app', 'clinics')
+                field: clinic_id
+      - name: clinic_name_state
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['confirmed', 'unknown']
+      - name: status_code
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['contacted', 'proposal_sent', 'awaiting_demo', 'follow_up_needed', 'closed']
+      - name: last_interaction_at
+        description: Latest provider event time among linked interactions; null when there is none.
+      - name: interaction_count
+        description: >
+          Number of the lead's interactions: a clinic's linked messages, an inquiry's messages with its exact
+          identity key (SNX-73); 0 when there are none.
+        tests:
+          - not_null
+      # Follow-up signals, docs/contracts/lead-follow-up-v1.md. Suggestions only; never written to app.
+      - name: last_inbound_at
+        description: Latest provider event time of the lead's inbound messages.
+      - name: last_outbound_at
+        description: Latest provider event time of the lead's outbound messages.
+      - name: waiting_on
+        description: "'soltech' when the prospect wrote last, 'prospect' when SolTech did (a tie counts as replied); null without timed messages."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['soltech', 'prospect']
+      - name: next_meeting_at
+        description: Earliest start of the lead's non-cancelled meetings after the build's snapshot time.
+      - name: last_meeting_at
+        description: Latest start of the lead's non-cancelled meetings at or before the build's snapshot time.
+      - name: intent
+        description: "'demo_booked' with a non-cancelled meeting, else 'email_inquiry' with an inbound message, else null."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['demo_booked', 'email_inquiry']
+      - name: proposed_clinic_name
+        description: Inquiries only. The booking form's clinic name from the inquiry's latest booked Calendly meeting; a proposal, never a confirmed name.
+      - name: proposed_contact_person
+        description: Inquiries only. The booking form's invitee name.
+      - name: proposed_contact_number
+        description: Inquiries only. The booking form's contact number.
+      - name: proposal_source
+        description: "'booking_form' when a proposal is present, else null."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['booking_form']
+      - name: suggested_action
+        description: >
+          The first matching follow-up rule (lead follow-up contract, "Suggested actions"), or null. A suggestion:
+          staff act through the normal audited edit; it never changes app.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['demo_upcoming', 'demo_follow_up', 'reply_owed', 'suggest_close', 'prospect_quiet']
+
+  - name: meetings
+    description: >
+      One row per calendar event at its latest version (SNX-73, calendar contract "Silver"). Linked to a clinic only
+      when the event's resolution is 'linked' and the active mapping for its identity key names the same clinic;
+      otherwise to the open inquiry with that identity key; otherwise to no lead.
+    columns:
+      - name: meeting_id
+        description: md5 of (source_account_id, source_calendar_id, source_event_id) as a uuid; stable across rebuilds.
+        tests:
+          - unique
+          - not_null
+      - name: record_type
+        description: "'clinic', 'inquiry', or null when the event belongs to no lead."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['clinic', 'inquiry']
+      - name: lead_id
+        description: The clinic_id or inquiry_id, depending on record_type (checked by assert_meetings_link_existing_leads).
+      - name: status
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['scheduled', 'tentative', 'cancelled']
+      - name: starts_at
+        description: Latest scheduled start; a cancelled meeting keeps the time it was cancelled from.
+      - name: booked_at
+        description: The first version's Google "updated" time, when the booking appeared.
+      - name: last_changed_at
+        description: The latest version's Google "updated" time.
+      - name: reschedule_count
+        description: Timed versions whose start differs from the previous timed version's.
+        tests:
+          - not_null
+      - name: is_calendly
+        description: Any version was recognised as a Calendly booking. A suggestion, not evidence.
+        tests:
+          - not_null
+      - name: external_participant_id
+        description: The invitee named by the latest version that names one (a cancellation names none).
+      - name: latest_raw_calendar_event_id
+        description: The bronze version the row's status came from; traces every meeting to its raw evidence.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: source('bronze', 'raw_calendar_events')
+                field: raw_calendar_event_id
