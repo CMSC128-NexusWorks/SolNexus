@@ -1,0 +1,56 @@
+# The final-presentation demo (SNX-67): six months of synthetic SolTech leads, end to end, on top of the mock stack.
+#
+#   demo/bootstrap.sh          # builds it all from nothing; safe to rerun
+#   docker compose -f compose.yaml -f compose.mock.yaml -f compose.demo.yaml --profile mock <command>
+#
+# What this overlay changes on top of compose.mock.yaml, and why:
+# - Its own database, solnexus_demo, so the demo's synthetic history never mixes with the dev or mock databases. The
+#   history replay (app.demo_history) refuses any other database.
+# - The mock serves the generated six-month dataset (demo/generate_soltech_demo.py) moved forward by whole weeks
+#   (MOCK_TIME_SHIFT=whole_weeks), so the newest leads are from this week and weekdays and local times are kept.
+# - The master backfills a year of mail instead of 30 days, so the whole history is ingested on the first run.
+# - The dashboard shows a "Demo data (synthetic)" badge (DEMO_DATA_LABEL), and demo tools are enabled for the API
+#   container only (DEMO_TOOLS_ENABLED), with ./demo mounted read-only for the history file.
+# - LLM enrichment may only see synthetic text on Gemini's free tier (decision D7): the guard is forced on here. Set
+#   GEMINI_API_KEY in .env to get AI summaries; without it enrichment skips and everything else still works.
+# - Failure alerts still go to Mailpit (http://127.0.0.1:8025), from compose.mock.yaml.
+# All values here are synthetic or local-only; database credentials come from .env by interpolation.
+
+x-demo-database: &demo-database
+  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/solnexus_demo
+
+x-demo-airflow: &demo-airflow
+  # dbt (profiles.yml) and the DAGs' warehouse connection both point at the demo database.
+  POSTGRES_DB: solnexus_demo
+  AIRFLOW_CONN_SOLNEXUS_DB: '{"conn_type": "postgres", "host": "postgres", "port": 5432, "login": "${POSTGRES_USER}", "password": "${POSTGRES_PASSWORD}", "schema": "solnexus_demo"}'
+  LLM_SYNTHETIC_DATA_ONLY: "true"
+
+services:
+  api:
+    environment:
+      <<: *demo-database
+      DEMO_DATA_LABEL: "true"
+      DEMO_TOOLS_ENABLED: "true"
+    volumes:
+      - ./demo:/demo:ro
+
+  google-workspace-master:
+    environment:
+      <<: *demo-database
+      # The demo history spans 26 weeks; the default 30-day backfill would ingest only its last month.
+      GMAIL_BACKFILL_QUERY: newer_than:1y
+
+  google-workspace-mock:
+    environment:
+      MOCK_DATASET: soltech_demo
+      MOCK_TIME_SHIFT: whole_weeks
+
+  airflow-init:
+    environment:
+      <<: *demo-airflow
+  airflow-scheduler:
+    environment:
+      <<: *demo-airflow
+  airflow-webserver:
+    environment:
+      <<: *demo-airflow
