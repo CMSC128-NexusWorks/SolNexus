@@ -2,7 +2,7 @@
 
 Every write function takes a keyword-only `at` (default: the database's now()). The API never passes it: request
 models are `extra="forbid"` and the routers call these functions without it. It exists for the synthetic demo history
-(demo/seed_history.py), which must replay six months of staff actions at their historical times. The audit and status
+(app.demo_history), which must replay six months of staff actions at their historical times. The audit and status
 tables are append-only (triggers reject UPDATE), so a time can only be right if it is written at insert, and the demo
 must go through these functions rather than duplicate their invariants.
 """
