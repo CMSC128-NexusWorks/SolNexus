@@ -1,14 +1,13 @@
 -- gold.objections: one row per objection code, unique on objection (gold-analytics-v1.md, conversation-enrichment-v1.md).
 --
--- Each journey contributes its latest AI insight: the newest successful extraction of the journey's most recently
--- active Gmail thread. The insight is an AI suggestion, not staff-verified, so the dashboard labels it as such.
+-- Each journey contributes its current AI insight: that of the journey's most recently active Gmail thread. The
+-- insight is an AI suggestion, not staff-verified, so the dashboard labels it as such.
 -- Only the fixed objection codes reach gold; anything else the model returned is dropped here.
 
 with extractions as (
-    select distinct on (source_account_id, source_thread_id)
-        source_account_id, source_thread_id, last_message_at, fields
-    from {{ ref('stg_enrichment__conversation_extractions') }}
-    order by source_account_id, source_thread_id, created_at desc, extraction_id desc
+    -- Only an insight that still describes the thread as it is now (the same rule silver uses).
+    select source_account_id, source_thread_id, last_message_at, fields
+    from {{ ref('stg_enrichment__current_thread_insights') }}
 ),
 
 journey_threads as (

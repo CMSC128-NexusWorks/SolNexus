@@ -12,7 +12,7 @@ threads as (
 
 enriched as (
     select distinct source_account_id, source_thread_id
-    from {{ ref('stg_enrichment__conversation_extractions') }}
+    from {{ ref('stg_enrichment__current_thread_insights') }}
 ),
 
 checks(display_order, check_name, description, affected) as (

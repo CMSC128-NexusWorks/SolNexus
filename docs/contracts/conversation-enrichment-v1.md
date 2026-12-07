@@ -80,13 +80,16 @@ next run.
   pipeline `conversation_enrich` in `app.pipeline_runs`.
 - It reads published `silver.interactions` for the threads that belong to leads and `bronze.raw_messages` for their
   text. Silver itself never holds message text.
+- The SDK is `google-genai==1.55.0` with `httpx==0.28.1`, pinned in `data-platform/Dockerfile`. Newer 3.x releases
+  need pydantic ≥ 2.12.5, which would break Airflow 2.10.5's constraints; the 1.x calls used here (structured output
+  with a Pydantic schema, `HttpRetryOptions(attempts=1)` so our own retry loop owns backoff) are the same.
 - Settings, validated at start with every error reported at once:
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `LLM_PROVIDER` | `gemini` | Which extractor to use |
 | `GEMINI_API_KEY` | none | From Google AI Studio. With no key the DAG run is **skipped**, so the stack works without it |
-| `LLM_MODEL` | a current free-tier Gemini Flash model (see `.env.example`) | Model id |
+| `LLM_MODEL` | `gemini-3.5-flash-lite` (check with `evaluate --list-models`) | Model id |
 | `LLM_SYNTHETIC_DATA_ONLY` | `false` | Must be `true` for the Gemini free tier |
 | `LLM_REQUESTS_PER_MINUTE` | `8` | Client-side rate limit, below the free tier's limit |
 | `LLM_MAX_THREADS_PER_RUN` | `300` | Cost and quota ceiling per run |
@@ -104,8 +107,11 @@ next run.
 - `GET /api/v1/leads` rows and `GET /api/v1/leads/{id}` carry an `insight` object (or null). The dashboard labels it
   **"AI suggestion · not staff-verified"**.
 - Gold counts `objections` by code ([gold-analytics-v1](gold-analytics-v1.md)). No free text reaches gold.
-- Only the latest `succeeded` extraction **whose hash matches the thread's current content** is used, so an insight
-  about an older version of a conversation is never shown as current.
+- Only the latest `succeeded` extraction **that still describes the thread** is used: its `last_message_at` must equal
+  the latest event time of the thread's messages in bronze, and it must be recorded by the build's snapshot time. The
+  content hash can't be recomputed in SQL (it is taken after quote stripping), but bronze is append-only, so a thread
+  only changes by gaining a message, which moves its latest time. An insight about an older version of a conversation
+  is therefore never shown as current; the next enrichment run replaces it.
 - Nothing here changes `app`. A `stage_signal` of `proposal_sent` does not move the lead's status; staff do that.
 
 ## Evaluation (SNX-24)
