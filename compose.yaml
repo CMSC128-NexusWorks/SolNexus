@@ -36,6 +36,16 @@ x-airflow-common: &airflow-common
     FOLLOW_UP_REPLY_OWED_AFTER_HOURS: ${FOLLOW_UP_REPLY_OWED_AFTER_HOURS:-}
     FOLLOW_UP_PROSPECT_QUIET_AFTER_DAYS: ${FOLLOW_UP_PROSPECT_QUIET_AFTER_DAYS:-}
     FOLLOW_UP_SUGGEST_CLOSE_AFTER_DAYS: ${FOLLOW_UP_SUGGEST_CLOSE_AFTER_DAYS:-}
+    # Gold analytics settings (docs/contracts/gold-analytics-v1.md, "Settings"). Empty keeps the dbt defaults; dbt
+    # validates each value and fails the gold build, keeping the previous gold, on a bad one.
+    GOLD_BUSINESS_TIMEZONE: ${GOLD_BUSINESS_TIMEZONE:-}
+    GOLD_BUSINESS_DAY_START_HOUR: ${GOLD_BUSINESS_DAY_START_HOUR:-}
+    GOLD_BUSINESS_DAY_END_HOUR: ${GOLD_BUSINESS_DAY_END_HOUR:-}
+    GOLD_BUSINESS_LAST_ISODOW: ${GOLD_BUSINESS_LAST_ISODOW:-}
+    GOLD_RESPONSE_TARGET_BUSINESS_HOURS: ${GOLD_RESPONSE_TARGET_BUSINESS_HOURS:-}
+    GOLD_DEAL_VALUE_PHP: ${GOLD_DEAL_VALUE_PHP:-}
+    GOLD_SPEED_TO_LEAD_MATURITY_DAYS: ${GOLD_SPEED_TO_LEAD_MATURITY_DAYS:-}
+    GOLD_KPI_PERIOD_DAYS: ${GOLD_KPI_PERIOD_DAYS:-}
   volumes:
     - ./data-platform/dags:/opt/airflow/dags
     - ./data-platform/include:/opt/airflow/include:ro

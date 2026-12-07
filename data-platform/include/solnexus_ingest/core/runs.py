@@ -37,6 +37,9 @@ log = logging.getLogger(__name__)
 GMAIL_INGEST = "gmail_ingest"
 CALENDAR_INGEST = "calendar_ingest"
 SILVER_PUBLISH = "silver_publish"
+# Phase 2 (migration 0034): gold analytics publication (FR-15) and LLM conversation enrichment (FR-13).
+GOLD_PUBLISH = "gold_publish"
+CONVERSATION_ENRICH = "conversation_enrich"
 
 ERROR_SUMMARY_MAX = 300
 # A single- or double-quoted span, the usual way exception messages embed the value they choke on.
@@ -98,7 +101,8 @@ def mark_succeeded(
     """Mark the run succeeded. Does NOT commit, so the caller can commit it with the work it reports.
 
     If the run already succeeded (a cleared rerun), the first success and its counts are kept.
-    data_as_of is required for silver_publish (the build's snapshot time) and must be None otherwise.
+    data_as_of is required for silver_publish and gold_publish (the build's snapshot time) and must be None
+    otherwise (a CHECK constraint enforces this).
     """
     with conn.cursor() as cur:
         cur.execute(

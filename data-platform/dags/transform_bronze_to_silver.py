@@ -8,6 +8,8 @@ build_silver runs `dbt build` into silver_build. publish_silver swaps that schem
 'succeeded' in one transaction (solnexus_ingest.silver). A failed build or failed dbt test leaves the
 previous silver tables and published_at as they were, and the run shows 'failed' in
 app.pipeline_status and the Airflow UI.
+
+A successful publish emits the SILVER_PUBLISHED dataset, which starts transform_silver_to_gold (gold analytics).
 """
 
 from __future__ import annotations
@@ -21,7 +23,13 @@ from airflow.operators.python import get_current_context
 from airflow.timetables.datasets import DatasetOrTimeSchedule
 from airflow.timetables.trigger import CronTriggerTimetable
 
-from solnexus_ingest.core.orchestration import CALENDAR_BRONZE, GMAIL_BRONZE, SCHEDULE_TIMEZONE, warehouse_conn
+from solnexus_ingest.core.orchestration import (
+    CALENDAR_BRONZE,
+    GMAIL_BRONZE,
+    SCHEDULE_TIMEZONE,
+    SILVER_PUBLISHED,
+    warehouse_conn,
+)
 from solnexus_ingest.core.runs import SILVER_PUBLISH, airflow_failure_callbacks
 
 DBT_PROJECT_DIR = os.environ.get("DBT_PROJECT_DIR") or "/opt/airflow/dbt"
@@ -79,7 +87,9 @@ def transform_bronze_to_silver():
         finally:
             conn.close()
 
-    @task(execution_timeout=timedelta(minutes=5), **callbacks)
+    # SILVER_PUBLISHED starts gold and enrichment. Airflow emits it only when this task succeeds, so a failed or
+    # stale build never triggers them.
+    @task(execution_timeout=timedelta(minutes=5), outlets=[SILVER_PUBLISHED], **callbacks)
     def publish_silver(build_counts: dict[str, int]) -> dict[str, int]:
         """Swap silver_build in as silver and record the publication."""
         from solnexus_ingest.silver import StaleBuildError, publish
