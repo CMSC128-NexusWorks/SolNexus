@@ -92,8 +92,12 @@ The dashboard shows business hours by default, against a **4-business-hour targe
 reply by `as_of` is **unanswered**: counted separately, never given a duration. Messages without a provider event time
 are excluded from durations and counted in coverage.
 
-**First response** is the first turn of a journey, when the prospect wrote first. Its bucket feeds the speed-to-lead
-chart: `under_1h`, `1h_to_4h`, `4h_to_1_business_day` (up to 10 business hours), `over_1_business_day`, `no_reply`.
+**First response** (speed to lead) runs from the prospect's first touch, an inbound email or a Calendly booking, to
+SolTech's first outbound message after it. A journey SolTech started (`outreach`) has no first response. Its bucket, in
+business time, feeds the speed-to-lead chart: `under_1h`, `1h_to_4h`, `4h_to_1_business_day` (up to one business day,
+10 hours with the defaults), `over_1_business_day`, `no_reply`. A Calendly-first journey's first response is measured
+from the booking, so it has no matching turn; `response_turns.is_first_response` marks only an email-first journey's
+first turn.
 
 ## Settings (dbt vars)
 
@@ -107,12 +111,16 @@ chart: `under_1h`, `1h_to_4h`, `4h_to_1_business_day` (up to 10 business hours),
 | `speed_to_lead_maturity_days` | `30` | An open journey counts in speed-to-lead win rates only once its first contact is this old, so young leads aren't counted as losses |
 | `kpi_period_days` | `30` | KPI window; each KPI is compared with the window before it |
 
+Airflow passes overrides from optional `GOLD_*` settings (`GOLD_BUSINESS_TIMEZONE`, `GOLD_DEAL_VALUE_PHP`, ...; see
+`data-platform/include/solnexus_ingest/gold.py`). dbt validates every value and fails the build, keeping the previous
+gold, on a bad one.
+
 ## Tables (`gold` schema)
 
 | Table | Grain | Purpose |
 |---|---|---|
 | `lead_journeys` | One per journey | Channel, cohort, stage timestamps, outcome, lost reason, current stage, first response, days to close, illustrative value |
-| `response_turns` | One per customer turn | Turn start, reply time, `wall_seconds`, `business_seconds`, `within_target`, `is_first_response`, `is_unanswered`, `excluded_reason` |
+| `response_turns` | One per customer turn | Turn start, local `week_start`, reply time, `wall_seconds`, `business_seconds`, `within_target`, `is_first_response`, `is_unanswered`; for an unanswered turn `waited_wall_seconds`, `waited_business_seconds` and `is_overdue` (past the target). Untimed messages make no turn; they are counted in `data_coverage` |
 | `funnel_monthly` | Cohort month × channel (`all` included) × stage | Journeys reached, rate of cohort, rate from previous stage, median days from previous stage |
 | `response_time_weekly` | ISO week (local) × channel (`all` included) | Turns, answered, unanswered, median and p90 in both measures, share within target |
 | `speed_to_lead` | First-response bucket × channel (`all` included) | Mature journeys, won, win rate |
@@ -123,6 +131,13 @@ chart: `under_1h`, `1h_to_4h`, `4h_to_1_business_day` (up to 10 business hours),
 | `inbound_heatmap` | Local day of week × hour | First contacts and inbound messages over the last 90 days |
 | `data_coverage` | One per check | What was excluded or unknown, with counts |
 | `build_info` | One row | `as_of` and the var values used |
+
+Gold also publishes four internal attribution tables, `int_journey_inquiries`, `int_journey_messages`,
+`int_journey_meetings` and `int_journey_status_events`, so an operator can see why a message or booking landed in a
+journey and so dbt can unit-test the attribution. The API never reads them.
+
+**Share within target** counts answered turns within the target, over answered turns plus unanswered turns already past
+the target. An unanswered turn still inside the target is left out: its outcome is not known yet.
 
 ## API
 

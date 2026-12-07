@@ -1,0 +1,260 @@
+version: 2
+
+# Gold scenario tests (docs/contracts/gold-analytics-v1.md). Every expected number below is worked out by hand in the
+# test's description, so a reviewer can check the rule, not just the output. Times are UTC; Asia/Manila is UTC+8.
+# Ephemeral staging inputs must use format: sql with every column typed.
+
+unit_tests:
+  - name: gold_inquiry_windows_split_one_person_into_journeys
+    description: >
+      One person (p@) wrote in September (I1, later lost) and again in October (I2, open): I1 owns everything before
+      I2's first message, I2 everything after. I3 was confirmed into clinic C1, so its journey is C1's. I4 was
+      ingested after the snapshot and does not exist yet. I5 was confirmed only after the snapshot, so as of the
+      snapshot it is still an open inquiry; its origin message has no time, so it starts at its ingestion time.
+    model: int_journey_inquiries
+    overrides:
+      vars:
+        as_of: '2026-11-10 04:00:00+00'
+    given:
+      - input: ref('stg_app__lead_inquiries')
+        format: sql
+        rows: |
+          select i.inquiry_id::uuid, 'gmail'::text as source_channel, 'mbox'::text as source_account_id,
+                 i.participant::text as external_participant_id, null::text as contact_person,
+                 null::text as status_code, i.created::timestamptz as created_at, i.closed::timestamptz as closed_at,
+                 i.clinic::uuid as confirmed_clinic_id, i.outcome::text as close_outcome, i.reason::text as lost_reason,
+                 i.origin_msg::uuid as origin_raw_message_id, i.origin_cal::uuid as origin_raw_calendar_event_id
+          from (values
+              ('71000000-0000-4000-8000-000000000001', 'p@example.test', '2026-09-01 03:00:00+00', '2026-09-20 00:00:00+00', null, 'lost', 'no_response', '30000000-0000-4000-8000-000000000001', null),
+              ('71000000-0000-4000-8000-000000000002', 'p@example.test', '2026-10-05 02:05:00+00', null, null, null, null, '30000000-0000-4000-8000-000000000002', null),
+              ('71000000-0000-4000-8000-000000000003', 'q@example.test', '2026-10-12 00:00:00+00', '2026-10-20 00:00:00+00', '10000000-0000-4000-8000-0000000000c1', null, null, null, '50000000-0000-4000-8000-000000000001'),
+              ('71000000-0000-4000-8000-000000000004', 'r@example.test', '2026-11-11 00:00:00+00', null, null, null, null, null, null),
+              ('71000000-0000-4000-8000-000000000005', 's@example.test', '2026-11-01 00:00:00+00', '2026-11-11 00:00:00+00', '10000000-0000-4000-8000-0000000000c2', null, null, '30000000-0000-4000-8000-000000000005', null)
+          ) as i(inquiry_id, participant, created, closed, clinic, outcome, reason, origin_msg, origin_cal)
+      - input: ref('stg_bronze__raw_messages')
+        format: sql
+        rows: |
+          select m.id::uuid as raw_message_id, m.at::timestamptz as source_event_at
+          from (values
+              ('30000000-0000-4000-8000-000000000001', '2026-09-01 02:00:00+00'),
+              ('30000000-0000-4000-8000-000000000002', '2026-10-05 02:00:00+00'),
+              ('30000000-0000-4000-8000-000000000005', null)
+          ) as m(id, at)
+      - input: ref('stg_bronze__raw_calendar_events')
+        format: sql
+        rows: |
+          select '50000000-0000-4000-8000-000000000001'::uuid as raw_calendar_event_id,
+                 '2026-10-10 01:00:00+00'::timestamptz as source_created_at,
+                 '2026-10-10 01:05:00+00'::timestamptz as source_updated_at
+    expect:
+      rows:
+        - {inquiry_id: '71000000-0000-4000-8000-000000000001', started_at: '2026-09-01 02:00:00+00', is_closed: true,  journey_record_type: inquiry, journey_lead_id: '71000000-0000-4000-8000-000000000001', window_start: null,                     window_end: '2026-10-05 02:00:00+00'}
+        - {inquiry_id: '71000000-0000-4000-8000-000000000002', started_at: '2026-10-05 02:00:00+00', is_closed: false, journey_record_type: inquiry, journey_lead_id: '71000000-0000-4000-8000-000000000002', window_start: '2026-10-05 02:00:00+00', window_end: null}
+        - {inquiry_id: '71000000-0000-4000-8000-000000000003', started_at: '2026-10-10 01:00:00+00', is_closed: true,  journey_record_type: clinic,  journey_lead_id: '10000000-0000-4000-8000-0000000000c1', window_start: null,                     window_end: null}
+        - {inquiry_id: '71000000-0000-4000-8000-000000000005', started_at: '2026-11-01 00:00:00+00', is_closed: false, journey_record_type: inquiry, journey_lead_id: '71000000-0000-4000-8000-000000000005', window_start: null,                     window_end: null}
+
+  - name: gold_messages_follow_the_journey_windows
+    description: >
+      A clinic-linked message stays with its clinic. Unlinked mail from p@ goes to I1 before 2026-10-05 02:00 (even
+      mail older than I1 itself) and to I2 from then on. Mail from q@, whose inquiry was confirmed, goes to clinic C1,
+      including an untimed message (q@ has one inquiry). An untimed message from p@ cannot be placed between two
+      inquiries, and mail from someone who never became a lead (n@) belongs to no journey.
+    model: int_journey_messages
+    given:
+      - input: ref('interactions')
+        format: sql
+        rows: |
+          select m.id::uuid as raw_message_id, 'gmail'::text as source_channel, 'mbox'::text as source_account_id,
+                 'thread-1'::text as source_thread_id, m.participant::text as external_participant_id,
+                 'inbound'::text as direction, m.at::timestamptz as event_at, m.linked::boolean as is_linked,
+                 m.clinic::uuid as clinic_id
+          from (values
+              ('31000000-0000-4000-8000-0000000000a1', 'x@example.test', '2026-09-02 00:00:00+00', true,  '10000000-0000-4000-8000-0000000000c9'),
+              ('31000000-0000-4000-8000-0000000000a2', 'p@example.test', '2026-09-10 00:00:00+00', false, null),
+              ('31000000-0000-4000-8000-0000000000a3', 'p@example.test', '2026-08-01 00:00:00+00', false, null),
+              ('31000000-0000-4000-8000-0000000000a4', 'p@example.test', '2026-10-06 00:00:00+00', false, null),
+              ('31000000-0000-4000-8000-0000000000a5', 'q@example.test', '2026-10-11 00:00:00+00', false, null),
+              ('31000000-0000-4000-8000-0000000000a6', 'n@example.test', '2026-10-11 00:00:00+00', false, null),
+              ('31000000-0000-4000-8000-0000000000a7', 'p@example.test', null,                     false, null),
+              ('31000000-0000-4000-8000-0000000000a8', 'q@example.test', null,                     false, null)
+          ) as m(id, participant, at, linked, clinic)
+      - input: ref('int_journey_inquiries')
+        format: sql
+        rows: |
+          select i.inquiry_id::uuid, 'gmail'::text as source_channel, 'mbox'::text as source_account_id,
+                 i.participant::text as external_participant_id, i.journey_type::text as journey_record_type,
+                 i.journey_id::uuid as journey_lead_id, i.window_start::timestamptz, i.window_end::timestamptz,
+                 i.n::bigint as inquiries_for_key
+          from (values
+              ('71000000-0000-4000-8000-000000000001', 'p@example.test', 'inquiry', '71000000-0000-4000-8000-000000000001', null, '2026-10-05 02:00:00+00', 2),
+              ('71000000-0000-4000-8000-000000000002', 'p@example.test', 'inquiry', '71000000-0000-4000-8000-000000000002', '2026-10-05 02:00:00+00', null, 2),
+              ('71000000-0000-4000-8000-000000000003', 'q@example.test', 'clinic',  '10000000-0000-4000-8000-0000000000c1', null, null, 1)
+          ) as i(inquiry_id, participant, journey_type, journey_id, window_start, window_end, n)
+    expect:
+      rows:
+        - {raw_message_id: '31000000-0000-4000-8000-0000000000a1', record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000c9'}
+        - {raw_message_id: '31000000-0000-4000-8000-0000000000a2', record_type: inquiry, lead_id: '71000000-0000-4000-8000-000000000001'}
+        - {raw_message_id: '31000000-0000-4000-8000-0000000000a3', record_type: inquiry, lead_id: '71000000-0000-4000-8000-000000000001'}
+        - {raw_message_id: '31000000-0000-4000-8000-0000000000a4', record_type: inquiry, lead_id: '71000000-0000-4000-8000-000000000002'}
+        - {raw_message_id: '31000000-0000-4000-8000-0000000000a5', record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000c1'}
+        - {raw_message_id: '31000000-0000-4000-8000-0000000000a8', record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000c1'}
+
+  - name: gold_journeys_time_stages_from_evidence
+    description: >
+      Snapshot Tue 2026-11-10 12:00 Manila. C1 (email first, Tue 09:00, answered 10:30 = 5,400 business s) reached
+      proposal and was won on 2026-10-01 01:00 UTC: stage 5 although no meeting is recorded (skipped stages count as
+      passed), 30.0 days to close, illustrative value 150000. C2 booked through Calendly at Sat 08:00 and was emailed
+      at 11:00 (Saturday is a business day: 10,800 s); its meeting started, so stage 3; it was closed as lost and then
+      reopened, so it is open with no outcome. C3 is a workbook clinic closed only by an import baseline: imported,
+      no cohort, closed with unknown outcome, no close time. I7 wrote Mon 10:00, was never answered and was closed as
+      lost after 6 days 22 hours. I8 is outreach (SolTech wrote first), so it has no first response; staff set
+      "awaiting demo", so it reached Demo booked, and at 5 days old it is not mature yet.
+    model: lead_journeys
+    overrides:
+      vars:
+        as_of: '2026-11-10 04:00:00+00'
+    given:
+      - input: ref('stg_app__clinics')
+        format: sql
+        rows: |
+          select c.id::uuid as clinic_id, c.name::text as clinic_name, null::text as contact_person,
+                 c.status::text as status_code, c.outcome::text as close_outcome, null::text as lost_reason,
+                 c.origin::text as origin, '2026-08-01 00:00:00+00'::timestamptz as created_at
+          from (values
+              ('10000000-0000-4000-8000-0000000000c1', 'Harbor Dental Example',    'closed',           'won', 'manual'),
+              ('10000000-0000-4000-8000-0000000000c2', 'Lakeside Pediatrics Test', 'follow_up_needed', null,  'manual'),
+              ('10000000-0000-4000-8000-0000000000c3', 'Old Sheet Clinic Test',    'closed',           null,  'import')
+          ) as c(id, name, status, outcome, origin)
+      - input: ref('int_journey_inquiries')
+        format: sql
+        rows: |
+          select i.id::uuid as inquiry_id, null::text as contact_person, i.status::text as status_code,
+                 i.closed::boolean as is_closed, i.outcome::text as close_outcome, i.reason::text as lost_reason,
+                 null::uuid as merged_clinic_id
+          from (values
+              ('71000000-0000-4000-8000-000000000007', 'closed',        true,  'lost', 'no_response'),
+              ('71000000-0000-4000-8000-000000000008', 'awaiting_demo', false, null,   null)
+          ) as i(id, status, closed, outcome, reason)
+      - input: ref('int_journey_messages')
+        format: sql
+        rows: |
+          select m.id::uuid as raw_message_id, 'mbox'::text as source_account_id, null::text as source_thread_id,
+                 m.dir::text as direction, m.at::timestamptz as event_at, m.type::text as record_type,
+                 m.lead::uuid as lead_id
+          from (values
+              ('32000000-0000-4000-8000-000000000001', 'inbound',  '2026-09-01 01:00:00+00', 'clinic',  '10000000-0000-4000-8000-0000000000c1'),
+              ('32000000-0000-4000-8000-000000000002', 'outbound', '2026-09-01 02:30:00+00', 'clinic',  '10000000-0000-4000-8000-0000000000c1'),
+              ('32000000-0000-4000-8000-000000000003', 'outbound', '2026-10-10 03:00:00+00', 'clinic',  '10000000-0000-4000-8000-0000000000c2'),
+              ('32000000-0000-4000-8000-000000000004', 'inbound',  '2026-11-02 02:00:00+00', 'inquiry', '71000000-0000-4000-8000-000000000007'),
+              ('32000000-0000-4000-8000-000000000005', 'outbound', '2026-11-05 01:00:00+00', 'inquiry', '71000000-0000-4000-8000-000000000008')
+          ) as m(id, dir, at, type, lead)
+      - input: ref('int_journey_meetings')
+        format: sql
+        rows: |
+          select '52000000-0000-4000-8000-000000000001'::uuid as meeting_id, 'scheduled'::text as status,
+                 '2026-10-15 02:00:00+00'::timestamptz as starts_at, '2026-10-10 00:00:00+00'::timestamptz as booked_time,
+                 true as is_calendly, 'clinic'::text as record_type, '10000000-0000-4000-8000-0000000000c2'::uuid as lead_id
+      - input: ref('int_journey_status_events')
+        format: sql
+        rows: |
+          select e.id::uuid as event_id, e.type::text as record_type, e.lead::uuid as lead_id,
+                 e.status::text as new_status_code, e.origin::text as origin, e.origin = 'import_baseline' as is_baseline,
+                 e.outcome::text as outcome, e.reason::text as lost_reason, e.at::timestamptz as recorded_at
+          from (values
+              ('33000000-0000-4000-8000-000000000001', 'clinic',  '10000000-0000-4000-8000-0000000000c1', 'proposal_sent',    'row_edit',        null,   null,          '2026-09-20 00:00:00+00'),
+              ('33000000-0000-4000-8000-000000000002', 'clinic',  '10000000-0000-4000-8000-0000000000c1', 'closed',           'row_edit',        'won',  null,          '2026-10-01 01:00:00+00'),
+              ('33000000-0000-4000-8000-000000000003', 'clinic',  '10000000-0000-4000-8000-0000000000c2', 'closed',           'row_edit',        'lost', 'price',       '2026-10-20 00:00:00+00'),
+              ('33000000-0000-4000-8000-000000000004', 'clinic',  '10000000-0000-4000-8000-0000000000c2', 'follow_up_needed', 'row_edit',        null,   null,          '2026-10-25 00:00:00+00'),
+              ('33000000-0000-4000-8000-000000000005', 'clinic',  '10000000-0000-4000-8000-0000000000c3', 'closed',           'import_baseline', null,   null,          '2026-08-01 00:00:00+00'),
+              ('33000000-0000-4000-8000-000000000006', 'inquiry', '71000000-0000-4000-8000-000000000007', 'closed',           'inquiry_close',   'lost', 'no_response', '2026-11-09 00:00:00+00'),
+              ('33000000-0000-4000-8000-000000000007', 'inquiry', '71000000-0000-4000-8000-000000000008', 'awaiting_demo',    'row_edit',        null,   null,          '2026-11-06 00:00:00+00')
+          ) as e(id, type, lead, status, origin, outcome, reason, at)
+    expect:
+      rows:
+        - {lead_id: '10000000-0000-4000-8000-0000000000c1', channel: email,    cohort_month: '2026-09-01', stage_rank: 5, journey_status: won,            closed_at: '2026-10-01 01:00:00+00', first_response_bucket: 1h_to_4h, first_response_business_seconds: 5400,  is_mature: true,  days_to_close: 30.0, deal_value_php: 150000}
+        - {lead_id: '10000000-0000-4000-8000-0000000000c2', channel: calendly, cohort_month: '2026-10-01', stage_rank: 3, journey_status: open,           closed_at: null,                     first_response_bucket: 1h_to_4h, first_response_business_seconds: 10800, is_mature: true,  days_to_close: null, deal_value_php: null}
+        - {lead_id: '10000000-0000-4000-8000-0000000000c3', channel: imported, cohort_month: null,         stage_rank: 0, journey_status: closed_unknown, closed_at: null,                     first_response_bucket: null,     first_response_business_seconds: null,  is_mature: true,  days_to_close: null, deal_value_php: null}
+        - {lead_id: '71000000-0000-4000-8000-000000000007', channel: email,    cohort_month: '2026-11-01', stage_rank: 1, journey_status: lost,           closed_at: '2026-11-09 00:00:00+00', first_response_bucket: no_reply, first_response_business_seconds: null,  is_mature: true,  days_to_close: 6.9,  deal_value_php: null}
+        - {lead_id: '71000000-0000-4000-8000-000000000008', channel: outreach, cohort_month: '2026-11-01', stage_rank: 2, journey_status: open,           closed_at: null,                     first_response_bucket: null,     first_response_business_seconds: null,  is_mature: false, days_to_close: null, deal_value_php: null}
+
+  - name: gold_turns_count_business_hours_and_censor_unanswered
+    description: >
+      Snapshot Tue 2026-11-10 12:00 Manila. J1 wrote Sat 17:50 and nudged Sun 10:00 (one turn, not two); SolTech
+      answered Mon 08:10. Wall clock: 38 h 20 min = 138,000 s. Business hours: Sat 17:50-18:00 plus Mon 08:00-08:10
+      = 1,200 s (Sunday is closed), within the 4 h target, and it is J1's first response. J1 wrote again Mon 17:00
+      and is still unanswered: no duration, waited Mon 17:00-18:00 plus Tue 08:00-12:00 = 18,000 business s, past the
+      14,400 s target, so overdue. An untimed message makes no turn. In J2 SolTech wrote first; the prospect's reply
+      at Tue 10:00 was answered at 10:30 (1,800 s), which is not a first response (outreach).
+    model: response_turns
+    overrides:
+      vars:
+        as_of: '2026-11-10 04:00:00+00'
+    given:
+      - input: ref('int_journey_messages')
+        format: sql
+        rows: |
+          select m.id::uuid as raw_message_id, m.dir::text as direction, m.at::timestamptz as event_at,
+                 m.type::text as record_type, m.lead::uuid as lead_id
+          from (values
+              ('34000000-0000-4000-8000-000000000001', 'inbound',  '2026-11-07 09:50:00+00', 'inquiry', '71000000-0000-4000-8000-0000000000f1'),
+              ('34000000-0000-4000-8000-000000000002', 'inbound',  '2026-11-08 02:00:00+00', 'inquiry', '71000000-0000-4000-8000-0000000000f1'),
+              ('34000000-0000-4000-8000-000000000003', 'outbound', '2026-11-09 00:10:00+00', 'inquiry', '71000000-0000-4000-8000-0000000000f1'),
+              ('34000000-0000-4000-8000-000000000004', 'inbound',  '2026-11-09 09:00:00+00', 'inquiry', '71000000-0000-4000-8000-0000000000f1'),
+              ('34000000-0000-4000-8000-000000000005', 'inbound',  null,                     'inquiry', '71000000-0000-4000-8000-0000000000f1'),
+              ('34000000-0000-4000-8000-000000000006', 'outbound', '2026-11-03 01:00:00+00', 'clinic',  '10000000-0000-4000-8000-0000000000f2'),
+              ('34000000-0000-4000-8000-000000000007', 'inbound',  '2026-11-03 02:00:00+00', 'clinic',  '10000000-0000-4000-8000-0000000000f2'),
+              ('34000000-0000-4000-8000-000000000008', 'outbound', '2026-11-03 02:30:00+00', 'clinic',  '10000000-0000-4000-8000-0000000000f2')
+          ) as m(id, dir, at, type, lead)
+      - input: ref('lead_journeys')
+        format: sql
+        rows: |
+          select j.type::text as record_type, j.lead::uuid as lead_id, j.channel::text as channel,
+                 j.touch::timestamptz as first_touch_at
+          from (values
+              ('inquiry', '71000000-0000-4000-8000-0000000000f1', 'email',    '2026-11-07 09:50:00+00'),
+              ('clinic',  '10000000-0000-4000-8000-0000000000f2', 'outreach', null)
+          ) as j(type, lead, channel, touch)
+    expect:
+      rows:
+        - {turn_id: '34000000-0000-4000-8000-000000000001', week_start: '2026-11-02', is_unanswered: false, is_first_response: true,  wall_seconds: 138000, business_seconds: 1200, within_target: true, waited_business_seconds: null,  is_overdue: false}
+        - {turn_id: '34000000-0000-4000-8000-000000000004', week_start: '2026-11-09', is_unanswered: true,  is_first_response: false, wall_seconds: null,   business_seconds: null, within_target: null, waited_business_seconds: 18000, is_overdue: true}
+        - {turn_id: '34000000-0000-4000-8000-000000000007', week_start: '2026-11-02', is_unanswered: false, is_first_response: false, wall_seconds: 1800,   business_seconds: 1800, within_target: true, waited_business_seconds: null,  is_overdue: false}
+
+  - name: gold_funnel_counts_reached_or_beyond_and_nulls_empty_rates
+    description: >
+      One email journey contacted 2026-11-02 and demo-booked two days later. In its cohort it counts in Contacted and
+      Demo booked (rate 1.0, median 2.0 days), and in no later stage (Demo held 0 of 1 = 0.0; after a stage with 0
+      journeys the step rate is null, not 0). Channels with no journeys have 0 journeys and null rates.
+    model: funnel_monthly
+    overrides:
+      vars:
+        as_of: '2026-11-10 04:00:00+00'
+    given:
+      - input: ref('lead_journeys')
+        format: sql
+        rows: |
+          select '2026-11-01'::date as cohort_month, 'email'::text as channel, 2 as stage_rank,
+                 '2026-11-02 00:00:00+00'::timestamptz as contacted_at, '2026-11-04 00:00:00+00'::timestamptz as demo_booked_at,
+                 null::timestamptz as demo_held_at, null::timestamptz as proposal_sent_at, null::timestamptz as won_at
+    expect:
+      rows:
+        - {channel: all,      stage_number: 1, journeys_reached: 1, rate_of_cohort: '1.0000', rate_from_previous: null, median_days_from_previous: null}
+        - {channel: all,      stage_number: 2, journeys_reached: 1, rate_of_cohort: '1.0000', rate_from_previous: '1.0000', median_days_from_previous: 2.0}
+        - {channel: all,      stage_number: 3, journeys_reached: 0, rate_of_cohort: '0.0000', rate_from_previous: '0.0000', median_days_from_previous: null}
+        - {channel: all,      stage_number: 4, journeys_reached: 0, rate_of_cohort: '0.0000', rate_from_previous: null, median_days_from_previous: null}
+        - {channel: all,      stage_number: 5, journeys_reached: 0, rate_of_cohort: '0.0000', rate_from_previous: null, median_days_from_previous: null}
+        - {channel: email,    stage_number: 1, journeys_reached: 1, rate_of_cohort: '1.0000', rate_from_previous: null, median_days_from_previous: null}
+        - {channel: email,    stage_number: 2, journeys_reached: 1, rate_of_cohort: '1.0000', rate_from_previous: '1.0000', median_days_from_previous: 2.0}
+        - {channel: email,    stage_number: 3, journeys_reached: 0, rate_of_cohort: '0.0000', rate_from_previous: '0.0000', median_days_from_previous: null}
+        - {channel: email,    stage_number: 4, journeys_reached: 0, rate_of_cohort: '0.0000', rate_from_previous: null, median_days_from_previous: null}
+        - {channel: email,    stage_number: 5, journeys_reached: 0, rate_of_cohort: '0.0000', rate_from_previous: null, median_days_from_previous: null}
+        - {channel: calendly, stage_number: 1, journeys_reached: 0, rate_of_cohort: null, rate_from_previous: null, median_days_from_previous: null}
+        - {channel: calendly, stage_number: 2, journeys_reached: 0, rate_of_cohort: null, rate_from_previous: null, median_days_from_previous: null}
+        - {channel: calendly, stage_number: 3, journeys_reached: 0, rate_of_cohort: null, rate_from_previous: null, median_days_from_previous: null}
+        - {channel: calendly, stage_number: 4, journeys_reached: 0, rate_of_cohort: null, rate_from_previous: null, median_days_from_previous: null}
+        - {channel: calendly, stage_number: 5, journeys_reached: 0, rate_of_cohort: null, rate_from_previous: null, median_days_from_previous: null}
+        - {channel: outreach, stage_number: 1, journeys_reached: 0, rate_of_cohort: null, rate_from_previous: null, median_days_from_previous: null}
+        - {channel: outreach, stage_number: 2, journeys_reached: 0, rate_of_cohort: null, rate_from_previous: null, median_days_from_previous: null}
+        - {channel: outreach, stage_number: 3, journeys_reached: 0, rate_of_cohort: null, rate_from_previous: null, median_days_from_previous: null}
+        - {channel: outreach, stage_number: 4, journeys_reached: 0, rate_of_cohort: null, rate_from_previous: null, median_days_from_previous: null}
+        - {channel: outreach, stage_number: 5, journeys_reached: 0, rate_of_cohort: null, rate_from_previous: null, median_days_from_previous: null}
