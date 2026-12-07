@@ -298,6 +298,14 @@ export const handlers = [
           "confirmation_evidence_required",
           "Clinic name requires staff-reviewed reply evidence",
         );
+      // Mirrors the API's close rules (gold-analytics-v1.md): an inquiry closes through its own endpoint, and a
+      // clinic close names its outcome.
+      if (kind === "inquiries" && (body.status_code === "closed" || "close_outcome" in body))
+        return error(422, "use_close_endpoint", "Close an inquiry with POST /inquiries/{id}/close");
+      if (kind === "clinics" && body.status_code === "closed" && !body.close_outcome)
+        return validation("close_outcome", "Choose won or lost when closing");
+      if (kind === "clinics" && body.close_outcome === "lost" && !body.lost_reason)
+        return validation("lost_reason", "Say why the lead was lost");
       const inquiryFields = [
         "contact_person",
         "contact_number",
@@ -318,6 +326,8 @@ export const handlers = [
               "province",
               "municipality",
               "address",
+              "close_outcome",
+              "lost_reason",
             ];
       for (const [field, value] of Object.entries(body)) {
         if (![...allowed, "version", "reason"].includes(field))
@@ -369,6 +379,34 @@ export const handlers = [
       }
       return HttpResponse.json(row);
     }),
+  ),
+
+  // Close an inquiry as lost: it leaves the mock's open lists, as it leaves the API's.
+  http.post<{ id: string }, { version?: number; lost_reason?: string; reason?: string }>(
+    api("/inquiries/:id/close"),
+    async ({ params, request }) => {
+      if (!mockSessionUser()) return unauthorized();
+      const body = await request.json();
+      const index = MOCK_LEADS.findIndex(
+        (r) => r.lead_id === params.id && r.record_type === "inquiry",
+      );
+      if (index < 0) return error(404, "not_found", "Lead not found");
+      const inquiry = MOCK_LEADS[index];
+      if (body.version !== inquiry.version)
+        return error(409, "version_conflict", "This row changed. Refresh before retrying.");
+      if (!body.lost_reason) return validation("lost_reason", "Say why the lead was lost");
+      MOCK_LEADS.splice(index, 1);
+      return HttpResponse.json({
+        lead_id: inquiry.lead_id,
+        record_type: "inquiry",
+        version: inquiry.version + 1,
+        state: "closed",
+        status_code: "closed",
+        close_outcome: "lost",
+        lost_reason: body.lost_reason,
+        closed_at: new Date().toISOString(),
+      });
+    },
   ),
 
   // Confirmation, with the API's evidence rules (SNX-74). Seed inquiries have no recorded question/reply pair, so

@@ -160,6 +160,12 @@ function AcceptSuggestion({ row, name, close }: { row: LeadRow; name: string; cl
   if (status !== (row.status_code ?? ""))
     changes.status_code = (status || null) as StatusCode | null;
   if (nextAction !== (row.next_action_date ?? "")) changes.next_action_date = nextAction || null;
+  if (changes.status_code === "closed") {
+    // Closing needs an outcome (gold-analytics-v1.md). This form has no outcome picker, and the only suggestion that
+    // proposes closing is "Consider closing" (the prospect went quiet), so a close here is lost, no response.
+    changes.close_outcome = "lost";
+    changes.lost_reason = "no_response";
+  }
   const nothingToChange = Object.keys(changes).length === 0;
   const error = mutation.error;
   function submit(e: FormEvent) {

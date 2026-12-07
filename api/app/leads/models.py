@@ -10,6 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 Status = Literal[
     "contacted", "proposal_sent", "awaiting_demo", "follow_up_needed", "closed"
 ]
+# Closing records an outcome (Product Owner, December 8, 2026; gold-analytics-v1.md): a funnel that ends in "closed"
+# cannot tell a sale from a dead lead. A lost lead records why; "other" needs a written reason.
+CloseOutcome = Literal["won", "lost"]
+LostReason = Literal["no_response", "not_interested", "price", "chose_competitor", "duplicate", "other"]
 
 # Shared with the workbook importer (app.imports.adapters), so an imported or import-review value passes
 # exactly the rules a dashboard edit does.
@@ -26,6 +30,9 @@ class RowEdit(BaseModel):
     contact_number: str | None = None
     email: str | None = None
     status_code: Status | None = None
+    # Required when status_code becomes "closed"; cross-field rules need the stored row, so writes.edit checks them.
+    close_outcome: CloseOutcome | None = None
+    lost_reason: LostReason | None = None
     next_action_date: date | None = None
     next_step: str | None = None
     calling_notes: str | None = None
@@ -61,3 +68,16 @@ class Confirmation(BaseModel):
     clinic_id: UUID | None = None
     confirm_source_mapping: Literal[True]
     reason: str = Field(min_length=1)
+
+
+class InquiryClose(BaseModel):
+    """Close an open inquiry as lost without naming its clinic (gold-analytics-v1.md).
+
+    Only a confirmed clinic can be won, so there is no outcome field: closing an inquiry always means lost. A reason
+    is required for "other" (checked by app.leads.writes.close_inquiry against the database constraint's rule).
+    """
+
+    model_config = ConfigDict(extra="forbid", str_max_length=MAX_TEXT_LENGTH)
+    version: int = Field(ge=1)
+    lost_reason: LostReason
+    reason: str | None = None

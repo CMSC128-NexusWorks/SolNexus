@@ -1,9 +1,21 @@
-"""FR-21 transactions: row locks, expected versions, and append-only audit evidence."""
+"""FR-21 transactions: row locks, expected versions, and append-only audit evidence.
+
+Every write function takes a keyword-only `at` (default: the database's now()). The API never passes it: request
+models are `extra="forbid"` and the routers call these functions without it. It exists for the synthetic demo history
+(demo/seed_history.py), which must replay six months of staff actions at their historical times. The audit and status
+tables are append-only (triggers reject UPDATE), so a time can only be right if it is written at insert, and the demo
+must go through these functions rather than duplicate their invariants.
+"""
 
 import json
 from sqlalchemy import bindparam, text
 from app.errors import ApiError
 from .repository import FIELDS, INQUIRY_FIELDS, detail
+
+# The close outcome (gold-analytics-v1.md): editable on a clinic's row; an inquiry is closed through close_inquiry.
+CLOSE_FIELDS = ["close_outcome", "lost_reason"]
+# The event time a write records: an explicit historical time (demo history only) or the transaction's now().
+AT = "COALESCE(CAST(:at AS timestamptz), now())"
 from .replay import COMPETING_REASONS, link_event, process_batch
 
 
@@ -31,7 +43,7 @@ def lock_row(conn, kind, identity, version):
     return dict(row), table, key
 
 
-def audit(conn, kind, identity, field, old, new, actor, reason=None, evidence=None, bookings=None):
+def audit(conn, kind, identity, field, old, new, actor, reason=None, evidence=None, bookings=None, *, at=None):
     """JSON null preserves explicit clears; audit and row update share the request transaction.
 
     evidence: supporting bronze message IDs; bookings: supporting bronze calendar versions (SNX-74). A confirmation
@@ -42,8 +54,8 @@ def audit(conn, kind, identity, field, old, new, actor, reason=None, evidence=No
         text(
             f"""INSERT INTO app.clinic_field_events
       ({target}, field_name, old_value, new_value, changed_by, reason, evidence_message_ids,
-       evidence_calendar_event_ids)
-      VALUES (:id,:field,CAST(:old AS jsonb),CAST(:new AS jsonb),:actor,:reason,:evidence,:bookings)"""
+       evidence_calendar_event_ids, changed_at)
+      VALUES (:id,:field,CAST(:old AS jsonb),CAST(:new AS jsonb),:actor,:reason,:evidence,:bookings,{AT})"""
         ),
         dict(
             id=identity,
@@ -54,27 +66,80 @@ def audit(conn, kind, identity, field, old, new, actor, reason=None, evidence=No
             reason=reason,
             evidence=evidence,
             bookings=bookings,
+            at=at,
         ),
     )
 
 
-def status_event(conn, identity, old, new, actor, origin="row_edit", reason=None):
+def status_event(
+    conn, identity, old, new, actor, origin="row_edit", reason=None, *,
+    kind="clinic", outcome=None, lost_reason=None, at=None,
+):
+    """Append one staff status transition, the evidence gold times the funnel with (gold-analytics-v1.md).
+
+    Since migration 0033 inquiries write them too (kind="inquiry"), so a lead's history before its clinic name was
+    known, and an inquiry lost without one, both reach the funnel. A close carries its outcome and lost reason.
+    """
     if old != new:
+        target = "clinic_id" if kind == "clinic" else "inquiry_id"
         conn.execute(
-            text("""INSERT INTO app.clinic_status_events
-          (clinic_id,old_status_code,new_status_code,origin,changed_by,reason)
-          VALUES (:id,:old,:new,:origin,:actor,:reason)"""),
+            text(f"""INSERT INTO app.clinic_status_events
+          ({target},old_status_code,new_status_code,origin,changed_by,reason,outcome,lost_reason,recorded_at)
+          VALUES (:id,:old,:new,:origin,:actor,:reason,:outcome,:lost_reason,{AT})"""),
             dict(
-                id=identity, old=old, new=new, origin=origin, actor=actor, reason=reason
+                id=identity, old=old, new=new, origin=origin, actor=actor, reason=reason,
+                outcome=outcome, lost_reason=lost_reason, at=at,
             ),
         )
 
 
-def edit(conn, kind, identity, body, actor):
+def _field_error(field, message):
+    return ApiError(422, "validation_error", message, [{"field": field, "reason": message}])
+
+
+def apply_close_rules(kind, old, values, reason):
+    """Validate and complete the close outcome of one row draft (Product Owner, December 8, 2026).
+
+    - An inquiry is never closed by PATCH: closing it means lost, through POST /inquiries/{id}/close, whose response
+      does not need the open-inquiry detail that PATCH returns.
+    - A clinic becoming closed needs an outcome; lost needs a reason; "other" needs written words in `reason`.
+    - Leaving "closed" clears the outcome, so a reopened lead has none until it closes again.
+    - A legacy closed clinic (closed before outcomes existed) can still be edited without choosing one; the rules apply
+      only when the draft closes it or touches the outcome.
+    Returns the values with the outcome fields filled in, so the audit records every implied change.
+    """
+    if kind == "inquiry":
+        if values.get("status_code") == "closed":
+            raise ApiError(
+                422, "use_close_endpoint", "Close an inquiry with the Close as lost action",
+                [{"field": "status_code", "reason": "Use POST /api/v1/inquiries/{id}/close"}],
+            )
+        return values
+    status = values.get("status_code", old["status_code"])
+    touching = any(field in values for field in CLOSE_FIELDS)
+    if status != "closed":
+        if values.get("close_outcome") or values.get("lost_reason"):
+            raise _field_error("close_outcome", "An outcome is only recorded when the lead is closed")
+        return dict(values, close_outcome=None, lost_reason=None)
+    closing = old["status_code"] != "closed"
+    if not (closing or touching):
+        return values
+    outcome = values.get("close_outcome", old["close_outcome"])
+    if outcome is None:
+        raise _field_error("close_outcome", "Choose won or lost")
+    lost_reason = values.get("lost_reason", old["lost_reason"]) if outcome == "lost" else None
+    if outcome == "lost" and not lost_reason:
+        raise _field_error("lost_reason", "Choose why the lead was lost")
+    if lost_reason == "other" and not (reason or "").strip():
+        raise _field_error("reason", "Describe the reason when it is Other")
+    return dict(values, close_outcome=outcome, lost_reason=lost_reason)
+
+
+def edit(conn, kind, identity, body, actor, *, at=None):
     """Lock and validate one versioned draft, committing operational state and audit atomically."""
     old, table, key = lock_row(conn, kind, identity, body.version)
     values = body.model_dump(exclude_unset=True, exclude={"version", "reason"})
-    allowed = FIELDS + ["clinic_name"] if kind == "clinic" else INQUIRY_FIELDS
+    allowed = FIELDS + ["clinic_name"] + CLOSE_FIELDS if kind == "clinic" else INQUIRY_FIELDS
     if kind == "inquiry" and "clinic_name" in values:
         raise ApiError(
             422,
@@ -110,11 +175,14 @@ def edit(conn, kind, identity, body, actor):
                 "A name correction needs a reason",
                 [{"field": "reason", "reason": "Required for name correction"}],
             )
+    values = apply_close_rules(kind, old, values, body.reason)
     changes = {f: v for f, v in values.items() if old[f] != v}
     if changes:
         for field, value in changes.items():
-            audit(conn, kind, identity, field, old[field], value, actor, body.reason)
-        if kind == "clinic" and "status_code" in changes:
+            audit(conn, kind, identity, field, old[field], value, actor, body.reason, at=at)
+        if "status_code" in changes:
+            # Clinics and (since 0033) inquiries: every staff transition is funnel evidence. An outcome correction on
+            # a lead that stays closed is not a transition; its field audit records it and gold reads the current row.
             status_event(
                 conn,
                 identity,
@@ -122,6 +190,10 @@ def edit(conn, kind, identity, body, actor):
                 changes["status_code"],
                 actor,
                 reason=body.reason,
+                kind=kind,
+                outcome=values.get("close_outcome"),
+                lost_reason=values.get("lost_reason"),
+                at=at,
             )
         conn.execute(
             text(
@@ -134,7 +206,35 @@ def edit(conn, kind, identity, body, actor):
     return detail(conn, identity)
 
 
-def confirm(conn, identity, body, actor):
+def close_inquiry(conn, identity, body, actor, *, at=None):
+    """Close an open inquiry as lost without naming its clinic (gold-analytics-v1.md, Product Owner Dec 8, 2026).
+
+    Before this, an inquiry could only leave the open lists by being confirmed as a clinic, so email inquiries that went
+    quiet stayed open forever and the funnel could not count them as lost. Closing records the status, the outcome and
+    the reason as audited fields plus one status event, in the request's transaction. The response is a small closed
+    summary: the open-inquiry detail PATCH returns no longer exists once the inquiry is closed.
+    """
+    old, _, _ = lock_row(conn, "inquiry", identity, body.version)
+    if body.lost_reason == "other" and not (body.reason or "").strip():
+        raise _field_error("reason", "Describe the reason when it is Other")
+    new = dict(status_code="closed", close_outcome="lost", lost_reason=body.lost_reason)
+    for field, value in new.items():
+        if old[field] != value:
+            audit(conn, "inquiry", identity, field, old[field], value, actor, body.reason, at=at)
+    status_event(
+        conn, identity, old["status_code"], "closed", actor, "inquiry_close", body.reason,
+        kind="inquiry", outcome="lost", lost_reason=body.lost_reason, at=at,
+    )
+    row = conn.execute(
+        text(f"""UPDATE app.lead_inquiries SET version=version+1, state='closed', closed_at={AT},
+      status_code='closed', close_outcome='lost', lost_reason=:lost_reason WHERE inquiry_id=:id
+      RETURNING inquiry_id AS lead_id, version, state, status_code, close_outcome, lost_reason, closed_at"""),
+        dict(id=identity, lost_reason=body.lost_reason, at=at),
+    ).mappings().one()
+    return dict(row, record_type="inquiry")
+
+
+def confirm(conn, identity, body, actor, *, at=None):
     """Require reviewed exact-source evidence before creating a durable identity link.
 
     The evidence is either SolTech's question and the lead's later reply, or (SNX-74) the stored demo booking whose
@@ -220,13 +320,13 @@ def confirm(conn, identity, body, actor):
         values = {f: inquiry[f] for f in INQUIRY_FIELDS}
         clinic = conn.execute(
             text(
-                "INSERT INTO app.clinics (clinic_name,origin,created_by,"
+                "INSERT INTO app.clinics (clinic_name,origin,created_by,created_at,"
                 + ",".join(values)
-                + ") VALUES (:name,'inquiry',:actor,"
+                + f") VALUES (:name,'inquiry',:actor,{AT},"
                 + ",".join(":" + f for f in values)
                 + ") RETURNING clinic_id"
             ),
-            dict(values, name=name, actor=actor),
+            dict(values, name=name, actor=actor, at=at),
         ).scalar_one()
         for field, value in dict(values, clinic_name=name).items():
             if value is not None:
@@ -241,24 +341,29 @@ def confirm(conn, identity, body, actor):
                     body.reason,
                     evidence,
                     bookings,
+                    at=at,
                 )
-        status_event(
-            conn,
-            clinic,
-            None,
-            inquiry["status_code"],
-            actor,
-            "inquiry_confirmation",
-            body.reason,
-        )
+        # A legacy open inquiry whose status is "closed" (possible only before 0033) has no outcome to carry, and a new
+        # close event must have one, so such a status is copied without an event, like any pre-outcome close.
+        if inquiry["status_code"] != "closed":
+            status_event(
+                conn,
+                clinic,
+                None,
+                inquiry["status_code"],
+                actor,
+                "inquiry_confirmation",
+                body.reason,
+                at=at,
+            )
     if not active:
         conn.execute(
             text(
-                """INSERT INTO app.clinic_source_identities
-          (source_channel,source_account_id,external_participant_id,clinic_id,confirmed_by,reason)
-          VALUES (:source_channel,:source_account_id,:external_participant_id,:clinic,:actor,:reason)"""
+                f"""INSERT INTO app.clinic_source_identities
+          (source_channel,source_account_id,external_participant_id,clinic_id,confirmed_by,reason,confirmed_at)
+          VALUES (:source_channel,:source_account_id,:external_participant_id,:clinic,:actor,:reason,{AT})"""
             ),
-            dict(source, clinic=clinic, actor=actor, reason=body.reason),
+            dict(source, clinic=clinic, actor=actor, reason=body.reason, at=at),
         )
     audit(
         conn,
@@ -271,13 +376,14 @@ def confirm(conn, identity, body, actor):
         body.reason,
         evidence,
         bookings,
+        at=at,
     )
     conn.execute(
         text(
-            """UPDATE app.lead_inquiries SET version=version+1,state='closed',closed_at=now(),
+            f"""UPDATE app.lead_inquiries SET version=version+1,state='closed',closed_at={AT},
       confirmed_clinic_id=:clinic,clinic_name_state='confirmed' WHERE inquiry_id=:id"""
         ),
-        dict(clinic=clinic, id=identity),
+        dict(clinic=clinic, id=identity, at=at),
     )
     # Only the reviewed question/reply are linked synchronously. Earlier unreviewed evidence is kept
     # for the ingestion/re-evaluation workflow; no broad name-based or mailbox-based linking occurs.

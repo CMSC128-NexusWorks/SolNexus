@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  closeInquiry,
   confirmClinic,
   getClinicMatches,
   getDueLeads,
@@ -105,12 +106,33 @@ export function useLeadHistory(id: string) {
 export function usePipelineStatus() {
   return useQuery({ queryKey: pipelineKey, queryFn: getPipelineStatus, refetchInterval: 60_000 });
 }
+/** True when an edit closes an inquiry, which PATCH refuses: it goes to the close endpoint instead. */
+const closesInquiry = (row: LeadRow, changes: RowChanges) =>
+  row.record_type === "inquiry" && changes.status_code === "closed";
+
 export function useLeadUpdate(row: LeadRow, onSaved: () => void) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ changes, reason }: { changes: RowChanges; reason: string }) =>
-      updateLead(row, changes, reason),
-    onSuccess: async () => {
+    mutationFn: async ({ changes, reason }: { changes: RowChanges; reason: string }) => {
+      // An inquiry is closed as lost through POST /inquiries/{id}/close (gold-analytics-v1.md); other edits in the
+      // same draft are dropped because a closed inquiry leaves every open list.
+      if (closesInquiry(row, changes)) {
+        await closeInquiry(row, changes.lost_reason ?? "no_response", reason);
+        return;
+      }
+      await updateLead(row, changes, reason);
+    },
+    onSuccess: async (_result, { changes }) => {
+      if (closesInquiry(row, changes)) {
+        // A closed inquiry is no longer a readable lead: evict its cached views before refetching the tables.
+        for (const key of [
+          leadKeys.detail,
+          leadKeys.history,
+          leadKeys.meetings,
+          leadKeys.clinicMatches,
+        ])
+          client.removeQueries({ queryKey: key(row.lead_id) });
+      }
       await client.invalidateQueries({ queryKey: leadKeys.all });
       onSaved();
     },

@@ -35,7 +35,7 @@ describe("accepting a suggested follow-up", () => {
     ["demo_follow_up", { status_code: "follow_up_needed", next_action_date: "2026-12-02" }],
     ["prospect_quiet", { status_code: "follow_up_needed", next_action_date: "2026-12-02" }],
     ["reply_owed", { next_action_date: "2026-12-02" }],
-    ["suggest_close", { status_code: "closed" }],
+    ["suggest_close", { status_code: "closed", close_outcome: "lost", lost_reason: "no_response" }],
   ] as const)("proposes the contract's edit for %s", (action, expected) => {
     expect(acceptChanges(row({ suggested_action: action }), NOW)).toEqual(expected);
   });

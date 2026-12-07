@@ -53,7 +53,10 @@ export function acceptChanges(row: LeadRow, now = new Date()): RowChanges {
       proposed.next_action_date = today;
       break;
     case "suggest_close":
+      // The prospect stopped answering: accepting closes the lead as lost, no response (gold-analytics-v1.md).
       proposed.status_code = "closed";
+      proposed.close_outcome = "lost";
+      proposed.lost_reason = "no_response";
       break;
     default:
       break;

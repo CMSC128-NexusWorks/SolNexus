@@ -95,6 +95,8 @@ def effective_sql():
     ), effective AS (
       SELECT c.clinic_id AS lead_id, 'clinic'::text AS record_type, c.clinic_id,
         c.clinic_name, 'confirmed'::text AS clinic_name_state, {shared}, c.version,
+        -- The close outcome (gold-analytics-v1.md): null while open, and on clinics closed before outcomes existed.
+        c.close_outcome, c.lost_reason,
         act.last_contact_at, coalesce(act.channels, ARRAY[]::text[]) AS channels,
         (s.lead_id IS NULL OR s.version <> c.version) AS pending_projection,
         NULL::text AS next_action, ''::text AS search_identity, act.latest_topic,
@@ -107,6 +109,8 @@ def effective_sql():
       LEFT JOIN silver.leads s ON s.lead_id=c.clinic_id AND s.record_type='clinic'
       UNION ALL
       SELECT i.inquiry_id, 'inquiry', NULL::uuid, NULL, 'unknown', {inquiry}, i.version,
+        -- Only open inquiries are listed, and an open inquiry has no outcome yet.
+        NULL::text AS close_outcome, NULL::text AS lost_reason,
         NULL::timestamptz, ARRAY[i.source_channel],
         (s.lead_id IS NULL OR s.version <> i.version),
         -- A booking inquiry's form named a clinic: staff confirm that proposal instead of emailing to ask.

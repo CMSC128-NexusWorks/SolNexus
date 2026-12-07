@@ -13,6 +13,24 @@ export const STATUS_LABELS: Record<StatusCode, string> = {
   closed: "Closed",
 };
 
+/**
+ * Closing records an outcome (docs/contracts/gold-analytics-v1.md, Product Owner December 8, 2026): won or lost, and
+ * why a lead was lost. Only a confirmed clinic can be won; an inquiry is closed as lost.
+ */
+export type CloseOutcome = "won" | "lost";
+export type LostReason =
+  "no_response" | "not_interested" | "price" | "chose_competitor" | "duplicate" | "other";
+
+export const CLOSE_OUTCOME_LABELS: Record<CloseOutcome, string> = { won: "Won", lost: "Lost" };
+export const LOST_REASON_LABELS: Record<LostReason, string> = {
+  no_response: "No response",
+  not_interested: "Not interested",
+  price: "Price",
+  chose_competitor: "Chose a competitor",
+  duplicate: "Duplicate",
+  other: "Other",
+};
+
 export type Channel = "gmail";
 
 export type RecordType = "clinic" | "inquiry";
@@ -38,6 +56,10 @@ export interface LeadRow {
   email?: string | null;
   /** Null means unknown. */
   status_code: StatusCode | null;
+  /** Set only on a closed lead; null on clinics closed before outcomes existed. */
+  close_outcome?: CloseOutcome | null;
+  /** Set only when `close_outcome` is "lost". */
+  lost_reason?: LostReason | null;
   /** ISO date (YYYY-MM-DD) in the Asia/Manila business calendar. */
   next_action_date: string | null;
   /**

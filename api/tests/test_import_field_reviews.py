@@ -71,12 +71,25 @@ def test_resolving_a_status_conflict_records_a_staff_status_event(signed_in, sta
     # No baseline while the workbook rows disagree.
     assert run_sql("SELECT count(*) FROM app.clinic_status_events")[0][0] == 0
 
-    assert resolve(signed_in, review, "closed").status_code == 200
+    assert resolve(signed_in, review, "contacted").status_code == 200
 
     (event,) = run_sql("SELECT * FROM app.clinic_status_events")
     assert (event.origin, event.old_status_code, event.new_status_code, str(event.changed_by)) == (
-        "row_edit", None, "closed", staff["user_id"],
+        "row_edit", None, "contacted", staff["user_id"],
     )
+
+
+def test_resolving_a_status_conflict_to_closed_records_no_status_event(signed_in, run_sql):
+    # The workbook says "Closed" but not won or lost (migration 0033): it is stored like a close from before outcomes
+    # existed, without a status event, because a new close event must carry an outcome.
+    sheets = {JACKS: jacks({"C": "Clinic One", "H": "Contacted"}, {"C": "Clinic One", "H": "Closed"})}
+    result = import_and_confirm(signed_in, sheets, [(JACKS, 2), (JACKS, 3)])
+    (review,) = result["field_reviews"]
+
+    assert resolve(signed_in, review, "closed").status_code == 200
+
+    assert run_sql("SELECT status_code, close_outcome FROM app.clinics") == [("closed", None)]
+    assert run_sql("SELECT count(*) FROM app.clinic_status_events")[0][0] == 0
 
 
 def test_a_review_resolves_once(signed_in):

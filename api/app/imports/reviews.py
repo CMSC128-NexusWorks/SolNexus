@@ -68,11 +68,20 @@ def resolve_field_review(
     if clinic[field_name] != new_value:
         # An unchanged value writes nothing, as a dashboard save would.
         audit(conn, "clinic", review.clinic_id, field_name, clinic[field_name], new_value, resolved_by, reason)
+        # Close outcome (migration 0033): a workbook value chosen in review says "closed" but not won or lost, so it is
+        # recorded like a pre-outcome close, without a status event (a new close event must carry an outcome). Any
+        # other status clears a stored outcome, as a dashboard edit away from "closed" does.
+        clears_outcome = ""
         if field_name == "status_code":
-            status_event(conn, review.clinic_id, clinic[field_name], new_value, resolved_by, reason=reason)
+            if new_value != "closed":
+                status_event(conn, review.clinic_id, clinic[field_name], new_value, resolved_by, reason=reason)
+                clears_outcome = ", close_outcome = NULL, lost_reason = NULL"
         # field_name is one of IMPORTED_FIELDS (checked above), never request text, so it is safe in SQL.
         conn.execute(
-            text(f"UPDATE app.clinics SET {field_name} = :value, version = version + 1 WHERE clinic_id = :id"),
+            text(
+                f"UPDATE app.clinics SET {field_name} = :value{clears_outcome}, version = version + 1 "
+                "WHERE clinic_id = :id"
+            ),
             {"value": new_value, "id": review.clinic_id},
         )
 

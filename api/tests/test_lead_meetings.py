@@ -280,7 +280,11 @@ def test_a_lead_closed_since_the_last_publication_leaves_suggested_follow_ups_at
     publish(db)
     closed = signed_in.patch(
         f"/api/v1/clinics/{clinic_id}",
-        json={"version": 1, "status_code": "closed", "reason": "Accepted suggested follow-up: Consider closing"},
+        # Accepting "suggest close" closes as lost, no response (gold-analytics-v1.md).
+        json={
+            "version": 1, "status_code": "closed", "close_outcome": "lost", "lost_reason": "no_response",
+            "reason": "Accepted suggested follow-up: Consider closing",
+        },
     )
     assert closed.status_code == 200, closed.text
 
