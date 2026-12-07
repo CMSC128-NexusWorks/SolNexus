@@ -1,8 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
+import { mockOverview } from "@/mocks/analytics";
 import { setMockScenario } from "@/mocks/scenarios";
+import { server } from "@/mocks/server";
 import { renderApp } from "@/test/render";
 
 /**
@@ -90,6 +93,20 @@ describe("analytics page", () => {
     expect(await screen.findByText(/only 2 leads in this period/)).toBeInTheDocument();
     expect(screen.queryByText("Biggest leak:")).toBeNull();
     expect(screen.getByText(/Not enough data yet: no lead has been open/)).toBeInTheDocument();
+  });
+
+  it("says AI insights are missing instead of listing zero concerns", async () => {
+    // Gold lists every objection code with 0 until enrichment has run (e.g. no LLM key configured).
+    const overview = mockOverview(6, new Date(), "normal");
+    overview.objections = overview.objections.map((row) => ({
+      ...row,
+      journeys: 0,
+      lost_journeys: 0,
+    }));
+    server.use(http.get("*/api/v1/analytics/overview", () => HttpResponse.json(overview)));
+    renderApp("/analytics");
+
+    expect(await screen.findByText(/No AI insights yet/)).toBeInTheDocument();
   });
 
   it("offers a retry when the analytics can't be loaded", async () => {

@@ -41,7 +41,7 @@ export function LossReasons({
           />
         }
       >
-        {lostReasons.length === 0 ? (
+        {lostReasons.every((row) => row.journeys === 0) ? (
           <p role="status" className="text-muted-foreground">
             No leads were closed as lost in this period.
           </p>
@@ -79,7 +79,9 @@ export function LossReasons({
           />
         }
       >
-        {objections.length === 0 ? (
+        {/* Gold lists every objection code, with 0 until enrichment has run (e.g. no LLM key): zeros alone would read
+            as "no clinic has concerns", which is not what an unsummarised conversation means. */}
+        {objections.every((row) => row.journeys === 0) ? (
           <p role="status" className="text-muted-foreground">
             No AI insights yet. They appear once conversations have been summarised.
           </p>
