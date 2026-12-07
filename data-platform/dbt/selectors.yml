@@ -1,0 +1,36 @@
+# Silver and gold are built by different DAGs at different moments (docs/contracts/gold-analytics-v1.md), so every
+# Airflow build names its layer: `dbt build --selector silver` or `--selector gold`. A plain `dbt build` (local
+# development) still builds both, gold after silver.
+#
+# Selection is by path, not by a model tag, because generic and unit tests live in YAML files next to their models
+# and are selected with them. indirect_selection: cautious keeps a test out of a build unless every model it reads is
+# selected too, so a silver build never runs a gold test against a gold table it did not build.
+selectors:
+  - name: silver
+    description: Staging, silver models and their tests (transform_bronze_to_silver).
+    definition:
+      union:
+        - method: path
+          value: models/staging
+          indirect_selection: cautious
+        - method: path
+          value: models/silver
+          indirect_selection: cautious
+        - method: path
+          value: tests
+          indirect_selection: cautious
+        - exclude:
+            - method: path
+              value: models/gold
+            - method: path
+              value: tests/gold
+  - name: gold
+    description: Gold analytics models and their tests (transform_silver_to_gold), reading the published silver.
+    definition:
+      union:
+        - method: path
+          value: models/gold
+          indirect_selection: cautious
+        - method: path
+          value: tests/gold
+          indirect_selection: cautious
