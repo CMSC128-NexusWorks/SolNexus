@@ -4,12 +4,14 @@ import type { Confirmation } from "@/lib/api/leads";
 import type {
   ApiErrorBody,
   ClinicMatchesPage,
+  ClosedInquiry,
   FieldReviewResolution,
   HistoryPage,
   ImportDecisionRequest,
   ImportResult,
   LeadRow,
   LeadsPage,
+  LostReason,
   MeetingsPage,
   StaffUser,
   StatusCode,
@@ -415,7 +417,7 @@ export const handlers = [
   ),
 
   // Close an inquiry as lost: it leaves the mock's open lists, as it leaves the API's.
-  http.post<{ id: string }, { version?: number; lost_reason?: string; reason?: string }>(
+  http.post<{ id: string }, { version?: number; lost_reason?: LostReason; reason?: string }>(
     api("/inquiries/:id/close"),
     async ({ params, request }) => {
       if (!mockSessionUser()) return unauthorized();
@@ -438,7 +440,8 @@ export const handlers = [
         close_outcome: "lost",
         lost_reason: body.lost_reason,
         closed_at: new Date().toISOString(),
-      });
+        // `satisfies` makes the typechecker hold this mock to the API's response shape.
+      } satisfies ClosedInquiry);
     },
   ),
 
