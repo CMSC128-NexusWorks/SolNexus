@@ -140,6 +140,18 @@ export interface LeadRow {
   insight?: LeadInsight | null;
 }
 
+/** What `POST /inquiries/{id}/close` returns: the inquiry left the open lists, so there is no lead row to show. */
+export interface ClosedInquiry {
+  lead_id: string;
+  record_type: "inquiry";
+  version: number;
+  state: "closed";
+  status_code: "closed";
+  close_outcome: "lost";
+  lost_reason: LostReason;
+  closed_at: string;
+}
+
 /** One calendar meeting of a lead (GET /leads/{lead_id}/meetings). No titles, guests, links or addresses. */
 export interface Meeting {
   meeting_id: string;
