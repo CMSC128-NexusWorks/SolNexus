@@ -27,7 +27,7 @@ from sqlalchemy import Connection, text
 from app.errors import ApiError
 from app.imports.service import IMPORTED_FIELDS, lock_imports, refresh_batch
 from app.leads.models import RowEdit
-from app.leads.writes import audit, lock_row, status_event
+from app.leads.writes import CLOSE_FIELDS, audit, lock_row, status_event
 
 
 def resolve_field_review(
@@ -75,6 +75,15 @@ def resolve_field_review(
         if field_name == "status_code":
             if new_value != "closed":
                 status_event(conn, review.clinic_id, clinic[field_name], new_value, resolved_by, reason=reason)
+                # The implied clear is audited field by field, as writes.edit does through apply_close_rules: the
+                # append-only trail must show who dropped a won/lost outcome and its reason, and gold rewinds a
+                # clinic's outcome to its snapshot from these rows (int_journey_clinics).
+                for outcome_field in CLOSE_FIELDS:
+                    if clinic[outcome_field] is not None:
+                        audit(
+                            conn, "clinic", review.clinic_id, outcome_field, clinic[outcome_field], None,
+                            resolved_by, reason,
+                        )
                 clears_outcome = ", close_outcome = NULL, lost_reason = NULL"
         # field_name is one of IMPORTED_FIELDS (checked above), never request text, so it is safe in SQL.
         conn.execute(

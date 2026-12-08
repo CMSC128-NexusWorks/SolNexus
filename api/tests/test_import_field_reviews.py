@@ -92,6 +92,32 @@ def test_resolving_a_status_conflict_to_closed_records_no_status_event(signed_in
     assert run_sql("SELECT count(*) FROM app.clinic_status_events")[0][0] == 0
 
 
+def test_resolving_a_closed_clinic_to_an_open_status_audits_the_cleared_outcome(signed_in, staff, run_sql):
+    # Leaving "closed" clears the outcome. Like a dashboard edit, the clear must leave an audit row per field, so the
+    # history shows who dropped "lost (price)" and gold can rewind the clinic to its snapshot.
+    sheets = {JACKS: jacks({"C": "Clinic One", "H": "Contacted"}, {"C": "Clinic One", "H": "Closed"})}
+    result = import_and_confirm(signed_in, sheets, [(JACKS, 2), (JACKS, 3)])
+    (review,) = result["field_reviews"]
+    # Staff closed it as lost in the dashboard meanwhile (what PATCH /clinics commits; its response reads silver).
+    run_sql(
+        """UPDATE app.clinics SET status_code = 'closed', close_outcome = 'lost', lost_reason = 'price',
+           version = version + 1 WHERE clinic_id = :id""",
+        id=review["clinic_id"],
+    )
+    (reloaded,) = signed_in.get(f"/api/v1/imports/{result['batch_id']}").json()["field_reviews"]
+
+    assert resolve(signed_in, reloaded, "contacted").status_code == 200
+
+    assert run_sql("SELECT status_code, close_outcome, lost_reason FROM app.clinics") == [("contacted", None, None)]
+    events = run_sql(
+        "SELECT field_name, old_value, new_value, changed_by, reason FROM app.clinic_field_events ORDER BY field_name"
+    )
+    assert [(e.field_name, e.old_value, e.new_value) for e in events] == [
+        ("close_outcome", "lost", None), ("lost_reason", "price", None), ("status_code", "closed", "contacted"),
+    ]
+    assert {(str(e.changed_by), e.reason) for e in events} == {(staff["user_id"], "Called the clinic")}
+
+
 def test_a_review_resolves_once(signed_in):
     _, review = contract_review(signed_in)
     resolve(signed_in, review, "0917 000 0101")
