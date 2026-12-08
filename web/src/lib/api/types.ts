@@ -79,7 +79,12 @@ export type ClinicNameState = "confirmed" | "unknown";
 export type Intent = "demo_booked" | "email_inquiry";
 export type WaitingOn = "soltech" | "prospect";
 export type SuggestedAction =
-  "demo_upcoming" | "demo_follow_up" | "reply_owed" | "suggest_close" | "prospect_quiet";
+  | "demo_upcoming"
+  | "demo_cancelled"
+  | "demo_follow_up"
+  | "reply_owed"
+  | "suggest_close"
+  | "prospect_quiet";
 
 /** One row in Due today, Needs clinic name or All leads. */
 export interface LeadRow {
