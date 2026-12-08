@@ -47,7 +47,12 @@ def enrich_conversations():
         """Extract changed lead threads; skip when enrichment is off or nothing new was stored."""
         from solnexus_ingest.core.runs import mark_running, mark_succeeded, succeeded_counts
         from solnexus_ingest.enrichment.run import run_enrichment
-        from solnexus_ingest.enrichment.settings import EnrichmentSettings, EnrichmentSettingsError, build_extractor
+        from solnexus_ingest.enrichment.settings import (
+            EnrichmentSettings,
+            EnrichmentSettingsError,
+            build_extractor,
+            require_synthetic_database,
+        )
 
         try:
             settings = EnrichmentSettings.from_environ(os.environ)
@@ -60,6 +65,14 @@ def enrich_conversations():
         context = get_current_context()
         conn = warehouse_conn()
         try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT current_database()")
+                database = cur.fetchone()[0]
+            try:
+                # Checked before anything is sent or recorded: the flag alone is not enough (SNX-78).
+                require_synthetic_database(settings, database)
+            except EnrichmentSettingsError as exc:
+                raise AirflowFailException(str(exc)) from exc
             if succeeded_counts(conn, CONVERSATION_ENRICH, context["run_id"]) is not None:
                 raise AirflowSkipException("this run already enriched")
             mark_running(conn, CONVERSATION_ENRICH, context["dag"].dag_id, context["run_id"], context["ti"].try_number)
