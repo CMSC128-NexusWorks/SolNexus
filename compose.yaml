@@ -48,7 +48,7 @@ x-airflow-common: &airflow-common
     GOLD_KPI_PERIOD_DAYS: ${GOLD_KPI_PERIOD_DAYS:-}
     # Conversation enrichment (docs/contracts/conversation-enrichment-v1.md, "Pipeline"). No GEMINI_API_KEY skips the
     # enrich_conversations DAG, so the stack runs without one. The Gemini free tier may only see synthetic data (D7):
-    # the DAG refuses to start unless LLM_SYNTHETIC_DATA_ONLY=true.
+    # the DAG refuses to start unless LLM_SYNTHETIC_DATA_ONLY=true and the database is solnexus_demo or solnexus_mock.
     LLM_PROVIDER: ${LLM_PROVIDER:-}
     GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     LLM_MODEL: ${LLM_MODEL:-}
