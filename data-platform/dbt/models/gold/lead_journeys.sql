@@ -11,6 +11,7 @@
 {%- set s = gold_settings() %}
 
 with clinics as (
+    -- Status and outcome as of the snapshot (int_journey_clinics rewinds changes made after it).
     select
         'clinic' as record_type,
         clinic_id as lead_id,
@@ -21,8 +22,7 @@ with clinics as (
         close_outcome,
         lost_reason,
         origin
-    from {{ ref('stg_app__clinics') }}
-    where created_at <= {{ snapshot_time() }}
+    from {{ ref('int_journey_clinics') }}
 ),
 
 inquiries as (

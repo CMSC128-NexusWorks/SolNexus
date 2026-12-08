@@ -74,6 +74,11 @@ funnel uses the same stages **in SolTech's order**:
 A lead that is reopened (its status leaves `closed`) is open again; its next close decides the outcome. Clinics closed
 before outcomes existed keep a null outcome and are reported in coverage as `legacy_closed_without_outcome`.
 
+- **Status and outcome are taken as of the snapshot.** Gold reads `app` minutes after silver's snapshot time, so a
+  clinic's current row is rewound: every audited change to `status_code`, `close_outcome` or `lost_reason` made after
+  the snapshot is undone from `app.clinic_field_events` (`int_journey_clinics`). An inquiry counts as closed only if
+  its `closed_at` is at or before the snapshot.
+
 ## Response time
 
 The unit is a **customer turn**: one or more inbound messages in a row from the prospect. The turn starts at its first
@@ -132,9 +137,9 @@ gold, on a bad one.
 | `data_coverage` | One per check | What was excluded or unknown, with counts |
 | `build_info` | One row | `as_of` and the var values used |
 
-Gold also publishes four internal attribution tables, `int_journey_inquiries`, `int_journey_messages`,
-`int_journey_meetings` and `int_journey_status_events`, so an operator can see why a message or booking landed in a
-journey and so dbt can unit-test the attribution. The API never reads them.
+Gold also publishes five internal tables, `int_journey_clinics` (clinic status and outcome as of the snapshot),
+`int_journey_inquiries`, `int_journey_messages`, `int_journey_meetings` and `int_journey_status_events`, so an operator
+can see why a message or booking landed in a journey and so dbt can unit-test the attribution. The API never reads them.
 
 **Share within target** counts answered turns within the target, over answered turns plus unanswered turns already past
 the target. An unanswered turn still inside the target is left out: its outcome is not known yet.

@@ -26,6 +26,10 @@ sources:
         description: >
           The current linked / needs_review decision per calendar EVENT (not per version), keyed by
           (source_account_id, source_calendar_id, source_event_id).
+      - name: clinic_field_events
+        description: >
+          Append-only audit of every staff and import-review change to a lead's fields (FR-21): old and new value as
+          jsonb, with changed_at. Gold rewinds a clinic's status and outcome to the snapshot with it.
       - name: clinic_status_events
         description: >
           Status transitions for clinics and, since migration 0033, inquiries (exactly one of clinic_id and

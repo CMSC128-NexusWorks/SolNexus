@@ -99,6 +99,54 @@ unit_tests:
         - {raw_message_id: '31000000-0000-4000-8000-0000000000a5', record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000c1'}
         - {raw_message_id: '31000000-0000-4000-8000-0000000000a8', record_type: clinic,  lead_id: '10000000-0000-4000-8000-0000000000c1'}
 
+  - name: gold_clinic_state_is_rewound_to_the_snapshot
+    description: >
+      Snapshot 2026-11-10 04:00 UTC. K1 was closed as won after the snapshot (05:00): as of the snapshot it was still
+      at proposal_sent with no outcome. K2 was reopened after the snapshot (06:00): the snapshot saw it closed as lost
+      (price). K3's outcome was corrected to lost before the snapshot and not touched since: the current row stands.
+      K4 changed status twice after the snapshot (contacted -> awaiting_demo at 05:00, then -> proposal_sent at 07:00):
+      the earliest change's old value, contacted, is the snapshot's. K5 was created after the snapshot: absent.
+    model: int_journey_clinics
+    overrides:
+      vars:
+        as_of: '2026-11-10 04:00:00+00'
+    given:
+      - input: ref('stg_app__clinics')
+        format: sql
+        rows: |
+          select c.id::uuid as clinic_id, c.name::text as clinic_name, null::text as contact_person,
+                 c.status::text as status_code, c.outcome::text as close_outcome, c.reason::text as lost_reason,
+                 'manual'::text as origin, c.created::timestamptz as created_at
+          from (values
+              ('20000000-0000-4000-8000-0000000000d1', 'Closed Late Clinic Test',   'closed',           'won',  null,    '2026-08-01 00:00:00+00'),
+              ('20000000-0000-4000-8000-0000000000d2', 'Reopened Late Clinic Test', 'follow_up_needed', null,   null,    '2026-08-01 00:00:00+00'),
+              ('20000000-0000-4000-8000-0000000000d3', 'Corrected Clinic Test',     'closed',           'lost', 'price', '2026-08-01 00:00:00+00'),
+              ('20000000-0000-4000-8000-0000000000d4', 'Busy Clinic Test',          'proposal_sent',    null,   null,    '2026-08-01 00:00:00+00'),
+              ('20000000-0000-4000-8000-0000000000d5', 'New Clinic Test',           'contacted',        null,   null,    '2026-11-10 05:00:00+00')
+          ) as c(id, name, status, outcome, reason, created)
+      - input: ref('stg_app__clinic_field_events')
+        format: sql
+        rows: |
+          select e.id::uuid as event_id, e.clinic::uuid as clinic_id, e.field::text as field_name,
+                 e.old::text as old_value, e.at::timestamptz as changed_at
+          from (values
+              ('34000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-0000000000d1', 'status_code',   'proposal_sent', '2026-11-10 05:00:00+00'),
+              ('34000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-0000000000d1', 'close_outcome', null,            '2026-11-10 05:00:00+00'),
+              ('34000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-0000000000d2', 'status_code',   'closed',        '2026-11-10 06:00:00+00'),
+              ('34000000-0000-4000-8000-000000000004', '20000000-0000-4000-8000-0000000000d2', 'close_outcome', 'lost',          '2026-11-10 06:00:00+00'),
+              ('34000000-0000-4000-8000-000000000005', '20000000-0000-4000-8000-0000000000d2', 'lost_reason',   'price',         '2026-11-10 06:00:00+00'),
+              ('34000000-0000-4000-8000-000000000006', '20000000-0000-4000-8000-0000000000d3', 'close_outcome', 'won',           '2026-11-01 00:00:00+00'),
+              ('34000000-0000-4000-8000-000000000007', '20000000-0000-4000-8000-0000000000d3', 'lost_reason',   null,            '2026-11-01 00:00:00+00'),
+              ('34000000-0000-4000-8000-000000000008', '20000000-0000-4000-8000-0000000000d4', 'status_code',   'contacted',     '2026-11-10 05:00:00+00'),
+              ('34000000-0000-4000-8000-000000000009', '20000000-0000-4000-8000-0000000000d4', 'status_code',   'awaiting_demo', '2026-11-10 07:00:00+00')
+          ) as e(id, clinic, field, old, at)
+    expect:
+      rows:
+        - {clinic_id: '20000000-0000-4000-8000-0000000000d1', status_code: proposal_sent,    close_outcome: null, lost_reason: null}
+        - {clinic_id: '20000000-0000-4000-8000-0000000000d2', status_code: closed,           close_outcome: lost, lost_reason: price}
+        - {clinic_id: '20000000-0000-4000-8000-0000000000d3', status_code: closed,           close_outcome: lost, lost_reason: price}
+        - {clinic_id: '20000000-0000-4000-8000-0000000000d4', status_code: contacted,        close_outcome: null, lost_reason: null}
+
   - name: gold_journeys_time_stages_from_evidence
     description: >
       Snapshot Tue 2026-11-10 12:00 Manila. C1 (email first, Tue 09:00, answered 10:30 = 5,400 business s) reached
@@ -114,12 +162,12 @@ unit_tests:
       vars:
         as_of: '2026-11-10 04:00:00+00'
     given:
-      - input: ref('stg_app__clinics')
+      - input: ref('int_journey_clinics')
         format: sql
         rows: |
           select c.id::uuid as clinic_id, c.name::text as clinic_name, null::text as contact_person,
                  c.status::text as status_code, c.outcome::text as close_outcome, null::text as lost_reason,
-                 c.origin::text as origin, '2026-08-01 00:00:00+00'::timestamptz as created_at
+                 c.origin::text as origin
           from (values
               ('10000000-0000-4000-8000-0000000000c1', 'Harbor Dental Example',    'closed',           'won', 'manual'),
               ('10000000-0000-4000-8000-0000000000c2', 'Lakeside Pediatrics Test', 'follow_up_needed', null,  'manual'),
