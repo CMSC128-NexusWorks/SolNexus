@@ -89,13 +89,19 @@ status_facts as (
     group by record_type, lead_id
 ),
 
-latest_close as (
-    -- The latest close decides the outcome; a reopened journey is open again (gold-analytics-v1.md, "Closing").
+latest_status as (
+    -- The journey's latest status transition by the snapshot. When the journey is closed and this is a close event,
+    -- it is the close that still holds, and it dates the close. When it is not (the lead was reopened, then closed
+    -- again without an event, e.g. by an import review choosing the workbook's "closed"), no event dates the current
+    -- close: an earlier close event is stale and must not lend its time or outcome (gold-analytics-v1.md, "Closing").
     select distinct on (record_type, lead_id)
-        record_type, lead_id, recorded_at, is_baseline, outcome, lost_reason
+        record_type, lead_id, new_status_code, recorded_at, is_baseline, outcome, lost_reason
     from {{ ref('int_journey_status_events') }}
-    where new_status_code = 'closed'
     order by record_type, lead_id, recorded_at desc, event_id desc
+),
+
+latest_close as (
+    select * from latest_status where new_status_code = 'closed'
 ),
 
 combined as (
@@ -123,8 +129,15 @@ combined as (
         sf.first_proposal_sent_at as proposal_sent_at,
         -- A baseline close is a legacy close: closed, but with no time and (usually) no outcome.
         case when j.is_closed and not lc.is_baseline then lc.recorded_at end as closed_at,
-        case when j.is_closed then coalesce(lc.outcome, j.close_outcome) end as outcome,
-        case when j.is_closed then coalesce(lc.lost_reason, j.lost_reason) end as lost_reason
+        -- The row (as of the snapshot) first: it carries outcome corrections made after the close, which write a
+        -- field audit but no new close event. The close event is only the fallback. Outcome and reason always come
+        -- from the same source, so a correction from lost to won never keeps the old lost reason.
+        case when j.is_closed then coalesce(j.close_outcome, lc.outcome) end as outcome,
+        case
+            when j.is_closed is not true then null
+            when j.close_outcome is not null then j.lost_reason
+            else lc.lost_reason
+        end as lost_reason
     from journeys as j
     left join message_facts as mf on mf.record_type = j.record_type and mf.lead_id = j.lead_id
     left join meeting_facts as mt on mt.record_type = j.record_type and mt.lead_id = j.lead_id

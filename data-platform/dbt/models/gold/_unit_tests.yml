@@ -156,7 +156,11 @@ unit_tests:
       reopened, so it is open with no outcome. C3 is a workbook clinic closed only by an import baseline: imported,
       no cohort, closed with unknown outcome, no close time. I7 wrote Mon 10:00, was never answered and was closed as
       lost after 6 days 22 hours. I8 is outreach (SolTech wrote first), so it has no first response; staff set
-      "awaiting demo", so it reached Demo booked, and at 5 days old it is not mature yet.
+      "awaiting demo", so it reached Demo booked, and at 5 days old it is not mature yet. C4 was closed as won, then
+      corrected to lost (price) while staying closed: a correction writes no close event, so the row decides: lost,
+      still closed at the original close time. C6 is the reverse correction (lost to won): won, stage 5, and the old
+      lost reason does not follow it. C5 was closed as won, reopened, then closed again by an import review, which
+      writes no close event: the earlier close is stale, so it is closed with unknown outcome and no close time.
     model: lead_journeys
     overrides:
       vars:
@@ -166,13 +170,16 @@ unit_tests:
         format: sql
         rows: |
           select c.id::uuid as clinic_id, c.name::text as clinic_name, null::text as contact_person,
-                 c.status::text as status_code, c.outcome::text as close_outcome, null::text as lost_reason,
+                 c.status::text as status_code, c.outcome::text as close_outcome, c.reason::text as lost_reason,
                  c.origin::text as origin
           from (values
-              ('10000000-0000-4000-8000-0000000000c1', 'Harbor Dental Example',    'closed',           'won', 'manual'),
-              ('10000000-0000-4000-8000-0000000000c2', 'Lakeside Pediatrics Test', 'follow_up_needed', null,  'manual'),
-              ('10000000-0000-4000-8000-0000000000c3', 'Old Sheet Clinic Test',    'closed',           null,  'import')
-          ) as c(id, name, status, outcome, origin)
+              ('10000000-0000-4000-8000-0000000000c1', 'Harbor Dental Example',    'closed',           'won',  null,    'manual'),
+              ('10000000-0000-4000-8000-0000000000c2', 'Lakeside Pediatrics Test', 'follow_up_needed', null,   null,    'manual'),
+              ('10000000-0000-4000-8000-0000000000c3', 'Old Sheet Clinic Test',    'closed',           null,   null,    'import'),
+              ('10000000-0000-4000-8000-0000000000c4', 'Corrected Clinic Test',    'closed',           'lost', 'price', 'manual'),
+              ('10000000-0000-4000-8000-0000000000c5', 'Reclosed Clinic Test',     'closed',           null,   null,    'import'),
+              ('10000000-0000-4000-8000-0000000000c6', 'Rewon Clinic Test',        'closed',           'won',  null,    'manual')
+          ) as c(id, name, status, outcome, reason, origin)
       - input: ref('int_journey_inquiries')
         format: sql
         rows: |
@@ -215,15 +222,22 @@ unit_tests:
               ('33000000-0000-4000-8000-000000000004', 'clinic',  '10000000-0000-4000-8000-0000000000c2', 'follow_up_needed', 'row_edit',        null,   null,          '2026-10-25 00:00:00+00'),
               ('33000000-0000-4000-8000-000000000005', 'clinic',  '10000000-0000-4000-8000-0000000000c3', 'closed',           'import_baseline', null,   null,          '2026-08-01 00:00:00+00'),
               ('33000000-0000-4000-8000-000000000006', 'inquiry', '71000000-0000-4000-8000-000000000007', 'closed',           'inquiry_close',   'lost', 'no_response', '2026-11-09 00:00:00+00'),
-              ('33000000-0000-4000-8000-000000000007', 'inquiry', '71000000-0000-4000-8000-000000000008', 'awaiting_demo',    'row_edit',        null,   null,          '2026-11-06 00:00:00+00')
+              ('33000000-0000-4000-8000-000000000007', 'inquiry', '71000000-0000-4000-8000-000000000008', 'awaiting_demo',    'row_edit',        null,   null,          '2026-11-06 00:00:00+00'),
+              ('33000000-0000-4000-8000-000000000008', 'clinic',  '10000000-0000-4000-8000-0000000000c4', 'closed',           'row_edit',        'won',  null,          '2026-10-05 00:00:00+00'),
+              ('33000000-0000-4000-8000-000000000009', 'clinic',  '10000000-0000-4000-8000-0000000000c5', 'closed',           'row_edit',        'won',  null,          '2026-10-01 00:00:00+00'),
+              ('33000000-0000-4000-8000-00000000000a', 'clinic',  '10000000-0000-4000-8000-0000000000c5', 'follow_up_needed', 'row_edit',        null,   null,          '2026-10-10 00:00:00+00'),
+              ('33000000-0000-4000-8000-00000000000b', 'clinic',  '10000000-0000-4000-8000-0000000000c6', 'closed',           'row_edit',        'lost', 'price',       '2026-10-07 00:00:00+00')
           ) as e(id, type, lead, status, origin, outcome, reason, at)
     expect:
       rows:
-        - {lead_id: '10000000-0000-4000-8000-0000000000c1', channel: email,    cohort_month: '2026-09-01', stage_rank: 5, journey_status: won,            closed_at: '2026-10-01 01:00:00+00', first_response_bucket: 1h_to_4h, first_response_business_seconds: 5400,  is_mature: true,  days_to_close: 30.0, deal_value_php: 150000}
-        - {lead_id: '10000000-0000-4000-8000-0000000000c2', channel: calendly, cohort_month: '2026-10-01', stage_rank: 3, journey_status: open,           closed_at: null,                     first_response_bucket: 1h_to_4h, first_response_business_seconds: 10800, is_mature: true,  days_to_close: null, deal_value_php: null}
-        - {lead_id: '10000000-0000-4000-8000-0000000000c3', channel: imported, cohort_month: null,         stage_rank: 0, journey_status: closed_unknown, closed_at: null,                     first_response_bucket: null,     first_response_business_seconds: null,  is_mature: true,  days_to_close: null, deal_value_php: null}
-        - {lead_id: '71000000-0000-4000-8000-000000000007', channel: email,    cohort_month: '2026-11-01', stage_rank: 1, journey_status: lost,           closed_at: '2026-11-09 00:00:00+00', first_response_bucket: no_reply, first_response_business_seconds: null,  is_mature: true,  days_to_close: 6.9,  deal_value_php: null}
-        - {lead_id: '71000000-0000-4000-8000-000000000008', channel: outreach, cohort_month: '2026-11-01', stage_rank: 2, journey_status: open,           closed_at: null,                     first_response_bucket: null,     first_response_business_seconds: null,  is_mature: false, days_to_close: null, deal_value_php: null}
+        - {lead_id: '10000000-0000-4000-8000-0000000000c1', channel: email,    cohort_month: '2026-09-01', stage_rank: 5, journey_status: won,            lost_reason: null,        closed_at: '2026-10-01 01:00:00+00', first_response_bucket: 1h_to_4h, first_response_business_seconds: 5400,  is_mature: true,  days_to_close: 30.0, deal_value_php: 150000}
+        - {lead_id: '10000000-0000-4000-8000-0000000000c2', channel: calendly, cohort_month: '2026-10-01', stage_rank: 3, journey_status: open,           lost_reason: null,        closed_at: null,                     first_response_bucket: 1h_to_4h, first_response_business_seconds: 10800, is_mature: true,  days_to_close: null, deal_value_php: null}
+        - {lead_id: '10000000-0000-4000-8000-0000000000c3', channel: imported, cohort_month: null,         stage_rank: 0, journey_status: closed_unknown, lost_reason: null,        closed_at: null,                     first_response_bucket: null,     first_response_business_seconds: null,  is_mature: true,  days_to_close: null, deal_value_php: null}
+        - {lead_id: '71000000-0000-4000-8000-000000000007', channel: email,    cohort_month: '2026-11-01', stage_rank: 1, journey_status: lost,           lost_reason: no_response, closed_at: '2026-11-09 00:00:00+00', first_response_bucket: no_reply, first_response_business_seconds: null,  is_mature: true,  days_to_close: 6.9,  deal_value_php: null}
+        - {lead_id: '71000000-0000-4000-8000-000000000008', channel: outreach, cohort_month: '2026-11-01', stage_rank: 2, journey_status: open,           lost_reason: null,        closed_at: null,                     first_response_bucket: null,     first_response_business_seconds: null,  is_mature: false, days_to_close: null, deal_value_php: null}
+        - {lead_id: '10000000-0000-4000-8000-0000000000c4', channel: imported, cohort_month: null,         stage_rank: 0, journey_status: lost,           lost_reason: price,       closed_at: '2026-10-05 00:00:00+00', first_response_bucket: null,     first_response_business_seconds: null,  is_mature: true,  days_to_close: null, deal_value_php: null}
+        - {lead_id: '10000000-0000-4000-8000-0000000000c5', channel: imported, cohort_month: null,         stage_rank: 0, journey_status: closed_unknown, lost_reason: null,        closed_at: null,                     first_response_bucket: null,     first_response_business_seconds: null,  is_mature: true,  days_to_close: null, deal_value_php: null}
+        - {lead_id: '10000000-0000-4000-8000-0000000000c6', channel: imported, cohort_month: null,         stage_rank: 5, journey_status: won,            lost_reason: null,        closed_at: '2026-10-07 00:00:00+00', first_response_bucket: null,     first_response_business_seconds: null,  is_mature: true,  days_to_close: null, deal_value_php: 150000}
 
   - name: gold_turns_count_business_hours_and_censor_unanswered
     description: >

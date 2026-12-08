@@ -58,7 +58,7 @@ funnel uses the same stages **in SolTech's order**:
 | 2 | Demo booked | Earliest of: a meeting's creation time (`silver.meetings.created_at`, else `booked_at`), a staff status change to `awaiting_demo` |
 | 3 | Demo held | Start of the first non-cancelled meeting that started by `as_of` (attendance is not tracked; a started meeting counts as held, as in [lead-follow-up-v1](lead-follow-up-v1.md)) |
 | 4 | Proposal sent | First staff status change to `proposal_sent` |
-| 5 | Won | Latest close event with outcome `won`, while the lead is still closed |
+| 5 | Won | Closed with outcome `won` as of the snapshot; timed by the close event that still holds (see "Closing") |
 
 **Skipped stages count as passed.** A journey that reached a later stage counts as having reached every earlier stage
 ("reached this stage or beyond"), which keeps the funnel monotonic. A clinic that signs without a demo still counts in
@@ -78,6 +78,12 @@ before outcomes existed keep a null outcome and are reported in coverage as `leg
   clinic's current row is rewound: every audited change to `status_code`, `close_outcome` or `lost_reason` made after
   the snapshot is undone from `app.clinic_field_events` (`int_journey_clinics`). An inquiry counts as closed only if
   its `closed_at` is at or before the snapshot.
+- **Corrections win.** Staff may change a closed lead's outcome (won to lost, or another lost reason) without
+  reopening it. That writes field audits but no new close event, so the outcome and lost reason come from the row as of
+  the snapshot, and the close event is only a fallback. The close time stays the original close's.
+- **A close is dated only by the event that still holds:** the journey's latest status event, if it is a close. A lead
+  that was reopened and then closed again without an event (an import review choosing the workbook's "Closed") has no
+  close time and, without an outcome on its row, counts as closed with unknown outcome.
 
 ## Response time
 

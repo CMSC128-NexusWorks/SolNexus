@@ -182,7 +182,8 @@ def edit(conn, kind, identity, body, actor, *, at=None):
             audit(conn, kind, identity, field, old[field], value, actor, body.reason, at=at)
         if "status_code" in changes:
             # Clinics and (since 0033) inquiries: every staff transition is funnel evidence. An outcome correction on
-            # a lead that stays closed is not a transition; its field audit records it and gold reads the current row.
+            # a lead that stays closed is not a transition and writes no close event: its field audit records it, and
+            # gold takes the outcome from the row rewound to the snapshot through these audits (int_journey_clinics).
             status_event(
                 conn,
                 identity,
