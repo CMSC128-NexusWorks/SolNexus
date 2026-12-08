@@ -77,6 +77,10 @@ export const MOCK_LEADS: LeadRow[] = [
     last_contact_at: daysAgo(7),
     channels: ["gmail"],
     version: 1,
+    // SNX-82: they cancelled their demo two days ago and SolTech has not written since.
+    intent: "demo_booked",
+    waiting_on: "prospect",
+    suggested_action: "demo_cancelled",
   },
   {
     lead_id: clinicId(3),
@@ -226,6 +230,21 @@ export const MOCK_LEADS: LeadRow[] = [
 
 /** Meetings per lead, in the API's order: upcoming first, then the rest latest first. */
 export const MOCK_MEETINGS: Record<string, Meeting[]> = {
+  [clinicId(2)]: [
+    {
+      meeting_id: "60000000-0000-4000-8000-000000000005",
+      status: "cancelled",
+      starts_at: daysAhead(1),
+      ends_at: daysAhead(1, 1),
+      event_timezone: "Asia/Manila",
+      booked_at: daysAgo(10),
+      last_changed_at: daysAgo(2),
+      reschedule_count: 0,
+      is_calendly: true,
+      booking_event_id: null,
+      proposed_clinic_name: null,
+    },
+  ],
   [clinicId(3)]: [
     {
       meeting_id: "60000000-0000-4000-8000-000000000003",

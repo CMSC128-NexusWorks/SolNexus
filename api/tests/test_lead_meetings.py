@@ -7,10 +7,13 @@ All data is synthetic (example.test addresses, placeholder numbers).
 """
 
 import json
+import re
 from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import text
+
+from app.leads.repository import SUGGESTED_ACTION_RANK
 
 from test_leads import clinic, db, inquiry, publish  # noqa: F401 - db is a fixture
 
@@ -253,6 +256,21 @@ def test_a_cursor_from_another_lead_or_a_missing_lead_is_refused(db, signed_in, 
 
 
 # --- GET /api/v1/leads/suggested (SNX-75) ---
+
+
+def test_the_suggested_rank_follows_the_contracts_rule_order():
+    # Every action silver can produce needs a rank: an unranked one would sort as NULL and break keyset paging.
+    pairs = re.findall(r"WHEN '(\w+)' THEN '(\d)'", SUGGESTED_ACTION_RANK)
+
+    assert [code for code, _ in sorted(pairs, key=lambda pair: pair[1])] == [
+        "demo_upcoming",
+        "demo_cancelled",
+        "demo_follow_up",
+        "reply_owed",
+        "suggest_close",
+        "prospect_quiet",
+    ]
+    assert [rank for _, rank in pairs] == ["1", "2", "3", "4", "5", "6"]
 
 
 def test_suggested_follow_ups_list_leads_with_a_suggestion_in_the_rules_order(db, signed_in, staff):

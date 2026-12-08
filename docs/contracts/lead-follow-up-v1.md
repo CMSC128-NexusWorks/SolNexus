@@ -62,14 +62,21 @@ Evaluated in order; **the first match decides**. A lead whose `status_code` is `
 | # | Code | Matches when | What staff should do |
 |---|---|---|---|
 | 1 | `demo_upcoming` | `next_meeting_at` is set | Prepare for the demo |
-| 2 | `demo_follow_up` | `last_meeting_at` is set and no outbound message since it started | Follow up after the demo (SolTech always does) |
-| 3 | `reply_owed` | `waiting_on = 'soltech'` for at least `reply_owed_after_hours` | Reply to the prospect |
-| 4 | `suggest_close` | `waiting_on = 'prospect'` for at least `suggest_close_after_days` | Consider closing the lead (no response) |
-| 5 | `prospect_quiet` | `waiting_on = 'prospect'` for at least `prospect_quiet_after_days` | Nudge the prospect |
+| 2 | `demo_cancelled` | A cancelled meeting scheduled after `last_meeting_at` (or with no start time, or the lead has no held meeting), and no outbound message since it was cancelled | Offer a new time (SNX-82) |
+| 3 | `demo_follow_up` | `last_meeting_at` is set and no outbound message since it started | Follow up after the demo (SolTech always does) |
+| 4 | `reply_owed` | `waiting_on = 'soltech'` for at least `reply_owed_after_hours` | Reply to the prospect |
+| 5 | `suggest_close` | `waiting_on = 'prospect'` for at least `suggest_close_after_days` | Consider closing the lead (no response) |
+| 6 | `prospect_quiet` | `waiting_on = 'prospect'` for at least `prospect_quiet_after_days` | Nudge the prospect |
 
-"Waiting for at least N" is measured from `last_inbound_at` (rule 3) or `last_outbound_at` (rules 4 and 5) to the
-snapshot time. Meetings come first because a booked or held demo is the strongest signal SolTech has; rule 4 comes
-before rule 5 because it is the longer wait.
+"Waiting for at least N" is measured from `last_inbound_at` (rule 4) or `last_outbound_at` (rules 5 and 6) to the
+snapshot time. Meetings come first because a booked or held demo is the strongest signal SolTech has; rule 5 comes
+before rule 6 because it is the longer wait.
+
+**Cancelled demos (rule 2).** A cancellation's time is the meeting's `last_changed_at`: when the cancelled version
+arrived. Either side cancelling counts, and there is no age limit: the lead stays open and the suggestion stays until
+SolTech writes (an outbound message at the cancellation's instant counts as written) or staff close the lead. A
+rebooked demo shows as `demo_upcoming` (Calendly's reschedule is a cancellation plus a new booking), and a demo held
+after an earlier cancellation shows as `demo_follow_up`, so an old cancellation never resurfaces.
 
 ## Thresholds
 
@@ -90,7 +97,7 @@ Defaults are proposals until SolTech answers:
 Lead rows carry `intent`, `waiting_on` and `suggested_action` as of `published_at`
 ([calendar contract, API and dashboard](google-calendar-v1.md#api-and-dashboard)). **`GET /api/v1/leads/suggested`**
 (`limit` 1 to 100, `cursor`, publication metadata, the lead-row shape) lists the leads with a suggested action, in the
-rules' order (`demo_upcoming` first, `prospect_quiet` last), then by clinic name: the dashboard's **Suggested
+rules' order (`demo_upcoming`, then `demo_cancelled`, ..., `prospect_quiet` last), then by clinic name: the dashboard's **Suggested
 follow-ups** view, next to Due today (SNX-75). The suggestion is a snapshot but the status is read live, so a lead staff
 closed since the last publication leaves the list at once.
 
@@ -100,6 +107,7 @@ before saving. The dashboard proposes:
 | Suggestion | Proposed edit |
 |---|---|
 | `demo_upcoming` | Status `awaiting_demo`; next-action date = the demo's date (Asia/Manila) |
+| `demo_cancelled` | Status `follow_up_needed`; next-action date = today |
 | `demo_follow_up` | Status `follow_up_needed`; next-action date = today |
 | `reply_owed` | Next-action date = today |
 | `suggest_close` | Status `closed` |

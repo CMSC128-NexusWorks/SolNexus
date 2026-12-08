@@ -282,6 +282,7 @@ export const handlers = [
     if (failure) return failure;
     const order = [
       "demo_upcoming",
+      "demo_cancelled",
       "demo_follow_up",
       "reply_owed",
       "suggest_close",

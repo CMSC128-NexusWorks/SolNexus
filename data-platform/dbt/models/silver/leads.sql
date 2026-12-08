@@ -94,6 +94,23 @@ lead_meetings as (
     group by record_type, lead_id
 ),
 
+lead_cancellations as (
+    -- SNX-82: when the lead's latest demo was cancelled (last_changed_at is when the cancelled version arrived). Only
+    -- a cancellation scheduled after the last held demo counts, so an old one does not resurface once a later demo
+    -- took place; Google's minimal cancellation of an untimed event has no start and counts as after.
+    select
+        m.record_type,
+        m.lead_id,
+        max(m.last_changed_at) as last_cancelled_at
+    from meetings as m
+    left join lead_meetings as lm
+        on lm.record_type = m.record_type and lm.lead_id = m.lead_id
+    where m.record_type is not null
+      and m.status = 'cancelled'
+      and (lm.last_meeting_at is null or m.starts_at is null or m.starts_at > lm.last_meeting_at)
+    group by m.record_type, m.lead_id
+),
+
 form_answers as (
     -- The booking form's answers as the event's latest version that carries them states them (a cancellation
     -- carries none). Same version order as silver.meetings.
@@ -284,6 +301,12 @@ select
         -- A closed lead needs nothing: staff decided.
         when status_code = 'closed' then null
         when next_meeting_at is not null then 'demo_upcoming'
+        -- The prospect's demo was cancelled and SolTech has sent nothing since: offer a new time (SNX-82). After
+        -- demo_upcoming, so a rebooked demo (Calendly's reschedule is a cancellation plus a new booking) shows as
+        -- upcoming. A message at the cancellation's instant counts as SolTech having written.
+        when lc.last_cancelled_at is not null
+             and (last_outbound_at is null or last_outbound_at < lc.last_cancelled_at)
+            then 'demo_cancelled'
         -- SolTech always follows up after a demo: nothing sent since the demo started means it is still owed.
         when last_meeting_at is not null and (last_outbound_at is null or last_outbound_at < last_meeting_at)
             then 'demo_follow_up'
@@ -306,3 +329,5 @@ select
     li.created_at as ai_generated_at
 from signals
 left join lead_insights as li on li.record_type = signals.record_type and li.lead_id = signals.lead_id
+-- Joined here, not in signals, so the cancellation time is not a column of silver.leads.
+left join lead_cancellations as lc on lc.record_type = signals.record_type and lc.lead_id = signals.lead_id
