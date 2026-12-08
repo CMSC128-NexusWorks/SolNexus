@@ -312,6 +312,46 @@ export const handlers = [
     return row ? HttpResponse.json(row) : error(404, "not_found", "Lead not found");
   }),
 
+  // Manual clinic creation mirrors the authenticated SNX-48 route while keeping records synthetic and tab-local.
+  http.post(api("/clinics"), async ({ request }) => {
+    if (!mockSessionUser()) return unauthorized();
+    const failure = await readFailure();
+    if (failure) return failure;
+    const body = (await request.json()) as {
+      clinic_name?: string;
+      contact_person?: string | null;
+      contact_number?: string | null;
+      email?: string | null;
+      status_code?: StatusCode | null;
+      next_action_date?: string | null;
+      discovery_source?: string | null;
+    };
+    if (!body.clinic_name?.trim()) return validation("clinic_name", "Clinic name is required");
+    if (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email))
+      return validation("email", "Enter a valid email address");
+    if (body.status_code && !("contacted proposal_sent awaiting_demo follow_up_needed".split(" ").includes(body.status_code)))
+      return validation("status_code", "Choose an open clinic status");
+    const leadId = `manual-${crypto.randomUUID()}`;
+    const row: LeadRow = {
+      lead_id: leadId,
+      clinic_id: leadId,
+      record_type: "clinic",
+      clinic_name: body.clinic_name.trim(),
+      clinic_name_state: "confirmed",
+      contact_person: body.contact_person?.trim() || null,
+      contact_number: body.contact_number?.trim() || null,
+      email: body.email?.trim() || null,
+      status_code: body.status_code ?? null,
+      next_action_date: body.next_action_date ?? null,
+      discovery_source: body.discovery_source?.trim() || null,
+      version: 1,
+      pending_projection: true,
+      channels: [],
+    };
+    MOCK_LEADS.push(row);
+    return HttpResponse.json(row, { status: 201 });
+  }),
+
   ...(["clinics", "inquiries"] as const).map((kind) =>
     http.patch(api(`/${kind}/:id`), async ({ params, request }) => {
       if (!mockSessionUser()) return unauthorized();

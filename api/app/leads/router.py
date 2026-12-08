@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 from app.auth.router import CurrentStaff
 from app.db import Db
-from .models import RowEdit, Confirmation, InquiryClose, Status
+from .models import RowEdit, Confirmation, InquiryClose, ManualClinicCreate, Status
 from . import repository as repo, writes
 
 router = APIRouter(tags=["leads"])
@@ -96,6 +96,12 @@ def lead_meetings(
 @router.patch("/clinics/{lead_id}")
 def clinic_edit(lead_id: UUID, body: RowEdit, conn: Db, user: CurrentStaff):
     return writes.edit(conn, "clinic", lead_id, body, user.user_id)
+
+
+@router.post("/clinics", status_code=201)
+def clinic_create(body: ManualClinicCreate, conn: Db, user: CurrentStaff):
+    """Create an outbound clinic with staff attribution and an atomic field/status audit (SNX-48)."""
+    return writes.create_manual_clinic(conn, body, user.user_id)
 
 
 @router.patch("/inquiries/{lead_id}")

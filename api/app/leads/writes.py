@@ -9,6 +9,7 @@ must go through these functions rather than duplicate their invariants.
 
 import json
 from sqlalchemy import bindparam, text
+from .models import ManualClinicCreate
 from app.errors import ApiError
 from .repository import FIELDS, INQUIRY_FIELDS, detail
 
@@ -91,6 +92,42 @@ def status_event(
                 outcome=outcome, lost_reason=lost_reason, at=at,
             ),
         )
+
+
+def create_manual_clinic(conn, body: ManualClinicCreate, actor, *, at=None):
+    """Persist the clinic and its initial staff evidence together; source identities remain unlinked for review."""
+    values = body.model_dump(exclude={"clinic_name"}, exclude_none=True)
+    name = body.clinic_name.strip()
+    if not name:
+        raise _field_error("clinic_name", "Clinic name is required")
+    if "email" in values:
+        values["email"] = values["email"].strip()
+    if "contact_person" in values:
+        values["contact_person"] = values["contact_person"].strip() or None
+    if "contact_number" in values:
+        values["contact_number"] = values["contact_number"].strip() or None
+    if "discovery_source" in values:
+        values["discovery_source"] = values["discovery_source"].strip() or None
+    columns = ["clinic_name", *values, "origin", "created_by"]
+    params = {**values, "clinic_name": name, "actor": actor, "at": at}
+    insert_values = [":clinic_name", *[":" + field for field in values], "'manual'", ":actor"]
+    row = conn.execute(
+        text(
+            f"INSERT INTO app.clinics ({','.join(columns)}) "
+            f"VALUES ({','.join(insert_values)}) "
+            "RETURNING clinic_id"
+        ),
+        params,
+    ).scalar_one()
+    initial = {"clinic_name": name, **values}
+    for field, value in initial.items():
+        if value is not None:
+            audit(conn, "clinic", row, field, None, value, actor, "manual_create", at=at)
+    if values.get("status_code") is not None:
+        status_event(
+            conn, row, None, values["status_code"], actor, "manual_create", "manual_create", at=at
+        )
+    return detail(conn, row)
 
 
 def _field_error(field, message):

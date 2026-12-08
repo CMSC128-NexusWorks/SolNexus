@@ -121,6 +121,8 @@ export interface LeadRow {
   province?: string | null;
   municipality?: string | null;
   address?: string | null;
+  /** Staff-entered channel/source for a manually created outbound clinic. */
+  discovery_source?: string | null;
   // --- SNX-74, docs/contracts/google-calendar-v1.md "API and dashboard" ---
   /** UTC instant of the next non-cancelled meeting; read live, so a revoked identity link hides it at once. */
   next_meeting_at?: string | null;

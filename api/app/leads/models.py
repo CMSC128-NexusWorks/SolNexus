@@ -51,6 +51,26 @@ class RowEdit(BaseModel):
         return value
 
 
+class ManualClinicCreate(BaseModel):
+    """Fields staff may know when adding an outbound clinic before any conversation exists."""
+
+    model_config = ConfigDict(extra="forbid", str_max_length=MAX_TEXT_LENGTH)
+    clinic_name: str = Field(min_length=1, max_length=300)
+    contact_person: str | None = None
+    contact_number: str | None = None
+    email: str | None = None
+    status_code: Literal["contacted", "proposal_sent", "awaiting_demo", "follow_up_needed"] | None = None
+    next_action_date: date | None = None
+    discovery_source: str | None = Field(default=None, max_length=300)
+
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, value):
+        if value is not None and not EMAIL_PATTERN.fullmatch(value):
+            raise ValueError("Enter a valid email address")
+        return value
+
+
 class Confirmation(BaseModel):
     """Staff-reviewed evidence is mandatory; an initial contact alone cannot confirm.
 
