@@ -20,6 +20,7 @@ import { DataState } from "./data-state";
 import { FieldSelect } from "./field-select";
 import { acceptChanges, acceptReason, SUGGESTED_ACTIONS, WAITING_ON_LABELS } from "./follow-up";
 import { useLeadUpdate, useRefreshLeads, useSuggestedLeads } from "./queries";
+import { UrgencyBadge } from "./insight";
 
 /**
  * Suggested follow-ups (SNX-75, docs/contracts/lead-follow-up-v1.md): leads whose evidence suggests an action, beside
@@ -89,6 +90,7 @@ export function SuggestedFollowUps() {
                           <div className="text-muted-foreground">Proposed · from booking form</div>
                         )}
                         {row.contact_person && <div>{row.contact_person}</div>}
+                        <UrgencyBadge insight={row.insight} />
                       </TableCell>
                       <TableCell className="p-3">
                         <div className="font-medium">{SUGGESTED_ACTIONS[action].label}</div>
@@ -160,6 +162,12 @@ function AcceptSuggestion({ row, name, close }: { row: LeadRow; name: string; cl
   if (status !== (row.status_code ?? ""))
     changes.status_code = (status || null) as StatusCode | null;
   if (nextAction !== (row.next_action_date ?? "")) changes.next_action_date = nextAction || null;
+  if (changes.status_code === "closed") {
+    // Closing needs an outcome (gold-analytics-v1.md). This form has no outcome picker, and the only suggestion that
+    // proposes closing is "Consider closing" (the prospect went quiet), so a close here is lost, no response.
+    changes.close_outcome = "lost";
+    changes.lost_reason = "no_response";
+  }
   const nothingToChange = Object.keys(changes).length === 0;
   const error = mutation.error;
   function submit(e: FormEvent) {

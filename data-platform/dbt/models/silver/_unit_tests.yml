@@ -13,6 +13,15 @@ unit_tests:
       message without a participant.
     model: interactions
     given:
+      - input: ref('stg_enrichment__current_thread_insights')
+        format: sql
+        rows: |
+          -- No AI insight in this scenario (FR-13 insights are covered by their own tests).
+          select null::text as source_account_id, null::text as source_thread_id, null::uuid as extraction_id,
+                 null::timestamptz as last_message_at, null::jsonb as fields, null::text as summary,
+                 null::text as topic, null::text as customer_intent, null::text as urgency,
+                 null::text as stage_signal, null::text as parser_version, null::timestamptz as created_at
+          where false
       - input: ref('stg_bronze__raw_messages')
         format: sql
         rows: |
@@ -79,6 +88,15 @@ unit_tests:
       an inquiry's.
     model: interactions
     given:
+      - input: ref('stg_enrichment__current_thread_insights')
+        format: sql
+        rows: |
+          -- No AI insight in this scenario (FR-13 insights are covered by their own tests).
+          select null::text as source_account_id, null::text as source_thread_id, null::uuid as extraction_id,
+                 null::timestamptz as last_message_at, null::jsonb as fields, null::text as summary,
+                 null::text as topic, null::text as customer_intent, null::text as urgency,
+                 null::text as stage_signal, null::text as parser_version, null::timestamptz as created_at
+          where false
       - input: ref('stg_bronze__raw_messages')
         format: sql
         rows: |
@@ -141,6 +159,15 @@ unit_tests:
       unknown name.
     model: leads
     given:
+      - input: ref('stg_enrichment__current_thread_insights')
+        format: sql
+        rows: |
+          -- No AI insight in this scenario (FR-13 insights are covered by their own tests).
+          select null::text as source_account_id, null::text as source_thread_id, null::uuid as extraction_id,
+                 null::timestamptz as last_message_at, null::jsonb as fields, null::text as summary,
+                 null::text as topic, null::text as customer_intent, null::text as urgency,
+                 null::text as stage_signal, null::text as parser_version, null::timestamptz as created_at
+          where false
       - input: ref('stg_app__clinics')
         format: sql
         rows: |
@@ -185,7 +212,8 @@ unit_tests:
         rows: |
           select null::uuid as raw_calendar_event_id, null::text as source_account_id,
                  null::text as source_calendar_id, null::text as source_event_id, null::text as source_etag,
-                 null::timestamptz as source_updated_at, null::text as event_status,
+                 null::timestamptz as source_updated_at, null::timestamptz as source_created_at,
+                 null::text as event_status,
                  null::text as external_participant_id, null::timestamptz as starts_at, null::timestamptz as ends_at,
                  null::text as event_timezone, null::timestamptz as ingested_at, null::boolean as is_calendly,
                  null::text as form_clinic_name, null::text as form_invitee_name, null::text as form_contact_number
@@ -213,7 +241,8 @@ unit_tests:
         rows: |
           select v.id::uuid as raw_calendar_event_id, v.account::text as source_account_id,
                  'primary'::text as source_calendar_id, v.event::text as source_event_id, v.etag::text as source_etag,
-                 v.updated::timestamptz as source_updated_at, v.status::text as event_status,
+                 v.updated::timestamptz as source_updated_at, null::timestamptz as source_created_at,
+                 v.status::text as event_status,
                  v.invitee::text as external_participant_id, v.starts::timestamptz as starts_at,
                  (v.starts::timestamptz + interval '30 minutes') as ends_at,
                  case when v.starts is not null then 'Asia/Manila' end::text as event_timezone,
@@ -283,6 +312,15 @@ unit_tests:
       vars:
         as_of: '2026-12-01 00:00:00+00'
     given:
+      - input: ref('stg_enrichment__current_thread_insights')
+        format: sql
+        rows: |
+          -- No AI insight in this scenario (FR-13 insights are covered by their own tests).
+          select null::text as source_account_id, null::text as source_thread_id, null::uuid as extraction_id,
+                 null::timestamptz as last_message_at, null::jsonb as fields, null::text as summary,
+                 null::text as topic, null::text as customer_intent, null::text as urgency,
+                 null::text as stage_signal, null::text as parser_version, null::timestamptz as created_at
+          where false
       - input: ref('stg_app__clinics')
         format: sql
         rows: |
@@ -334,7 +372,8 @@ unit_tests:
         rows: |
           select v.id::uuid as raw_calendar_event_id, 'test-mailbox'::text as source_account_id,
                  'primary'::text as source_calendar_id, v.event::text as source_event_id, v.etag::text as source_etag,
-                 v.updated::timestamptz as source_updated_at, 'confirmed'::text as event_status,
+                 v.updated::timestamptz as source_updated_at, null::timestamptz as source_created_at,
+                 'confirmed'::text as event_status,
                  'booker@example.test'::text as external_participant_id,
                  '2026-12-04 02:00:00+00'::timestamptz as starts_at, '2026-12-04 02:30:00+00'::timestamptz as ends_at,
                  'Asia/Manila'::text as event_timezone, v.updated::timestamptz as ingested_at, true as is_calendly,
@@ -363,6 +402,15 @@ unit_tests:
       vars:
         as_of: '2026-12-01 00:00:00+00'
     given:
+      - input: ref('stg_enrichment__current_thread_insights')
+        format: sql
+        rows: |
+          -- No AI insight in this scenario (FR-13 insights are covered by their own tests).
+          select null::text as source_account_id, null::text as source_thread_id, null::uuid as extraction_id,
+                 null::timestamptz as last_message_at, null::jsonb as fields, null::text as summary,
+                 null::text as topic, null::text as customer_intent, null::text as urgency,
+                 null::text as stage_signal, null::text as parser_version, null::timestamptz as created_at
+          where false
       - input: ref('stg_app__clinics')
         format: sql
         rows: |
@@ -416,7 +464,8 @@ unit_tests:
         rows: |
           select null::uuid as raw_calendar_event_id, null::text as source_account_id,
                  null::text as source_calendar_id, null::text as source_event_id, null::text as source_etag,
-                 null::timestamptz as source_updated_at, null::text as event_status,
+                 null::timestamptz as source_updated_at, null::timestamptz as source_created_at,
+                 null::text as event_status,
                  null::text as external_participant_id, null::timestamptz as starts_at, null::timestamptz as ends_at,
                  null::text as event_timezone, null::timestamptz as ingested_at, null::boolean as is_calendly,
                  null::text as form_clinic_name, null::text as form_invitee_name, null::text as form_contact_number
@@ -444,6 +493,15 @@ unit_tests:
         prospect_quiet_after_days: 1
         suggest_close_after_days: 30
     given:
+      - input: ref('stg_enrichment__current_thread_insights')
+        format: sql
+        rows: |
+          -- No AI insight in this scenario (FR-13 insights are covered by their own tests).
+          select null::text as source_account_id, null::text as source_thread_id, null::uuid as extraction_id,
+                 null::timestamptz as last_message_at, null::jsonb as fields, null::text as summary,
+                 null::text as topic, null::text as customer_intent, null::text as urgency,
+                 null::text as stage_signal, null::text as parser_version, null::timestamptz as created_at
+          where false
       - input: ref('stg_app__clinics')
         format: sql
         rows: |
@@ -497,7 +555,8 @@ unit_tests:
         rows: |
           select null::uuid as raw_calendar_event_id, null::text as source_account_id,
                  null::text as source_calendar_id, null::text as source_event_id, null::text as source_etag,
-                 null::timestamptz as source_updated_at, null::text as event_status,
+                 null::timestamptz as source_updated_at, null::timestamptz as source_created_at,
+                 null::text as event_status,
                  null::text as external_participant_id, null::timestamptz as starts_at, null::timestamptz as ends_at,
                  null::text as event_timezone, null::timestamptz as ingested_at, null::boolean as is_calendly,
                  null::text as form_clinic_name, null::text as form_invitee_name, null::text as form_contact_number
@@ -512,3 +571,55 @@ unit_tests:
         - {lead_id: '20000000-0000-4000-8000-000000000006', suggested_action: prospect_quiet}
         - {lead_id: '20000000-0000-4000-8000-000000000007', suggested_action: prospect_quiet}
         - {lead_id: '20000000-0000-4000-8000-000000000008', suggested_action: null}
+
+  # --- AI insights (FR-13, conversation-enrichment-v1.md) ---
+
+  - name: interactions_carry_the_threads_current_ai_insight
+    description: >
+      Both messages of thread t-1 carry its current insight's topic, a status suggestion mapped from its sales
+      signal (proposal_sent -> proposal_sent) and the parser version naming provider, model and prompt. A message of a
+      thread without an insight has no suggestion and no parser version (the parser-version test stays green).
+    model: interactions
+    given:
+      - input: ref('stg_bronze__raw_messages')
+        format: sql
+        rows: |
+          select m.id::uuid as raw_message_id, 'gmail'::text as source_channel, 'test-mailbox'::text as source_account_id,
+                 m.id::text as source_message_id, m.thread::text as source_thread_id,
+                 'p@example.test'::text as external_participant_id, 'inbound'::text as direction,
+                 '2026-11-18 02:00:00+00'::timestamptz as source_event_at,
+                 '2026-11-18 02:05:00+00'::timestamptz as ingested_at
+          from (values
+              ('35000000-0000-4000-8000-000000000001', 't-1'),
+              ('35000000-0000-4000-8000-000000000002', 't-1'),
+              ('35000000-0000-4000-8000-000000000003', 't-2')
+          ) as m(id, thread)
+      - input: ref('stg_app__message_resolutions')
+        format: sql
+        rows: |
+          select null::uuid as raw_message_id, null::text as resolution_status, null::uuid as clinic_id,
+                 null::text as review_reason
+          where false
+      - input: ref('stg_app__clinic_source_identities')
+        format: sql
+        rows: |
+          select null::uuid as mapping_id, null::text as source_channel, null::text as source_account_id,
+                 null::text as external_participant_id, null::uuid as clinic_id, null::boolean as is_active
+          where false
+      - input: ref('stg_app__lead_inquiries')
+        format: sql
+        rows: |
+          select null::uuid as inquiry_id, null::text as source_channel, null::text as source_account_id,
+                 null::text as external_participant_id, null::text as state
+          where false
+      - input: ref('stg_enrichment__current_thread_insights')
+        format: sql
+        rows: |
+          select 'test-mailbox'::text as source_account_id, 't-1'::text as source_thread_id,
+                 'Pricing for a 3-doctor dental clinic'::text as topic, 'proposal_sent'::text as stage_signal,
+                 'llm:gemini:test-model/v1'::text as parser_version
+    expect:
+      rows:
+        - {raw_message_id: '35000000-0000-4000-8000-000000000001', topic: Pricing for a 3-doctor dental clinic, derived_status_code: proposal_sent, parser_version: 'llm:gemini:test-model/v1'}
+        - {raw_message_id: '35000000-0000-4000-8000-000000000002', topic: Pricing for a 3-doctor dental clinic, derived_status_code: proposal_sent, parser_version: 'llm:gemini:test-model/v1'}
+        - {raw_message_id: '35000000-0000-4000-8000-000000000003', topic: null,                                 derived_status_code: null,          parser_version: null}

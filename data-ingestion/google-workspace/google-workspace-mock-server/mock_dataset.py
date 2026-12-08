@@ -142,6 +142,30 @@ class DatasetEvent(StrictModel):
     start: DatasetEventTime
     end: DatasetEventTime
     recurrence: str | None = None
+    # When the booking was made: the event's first version gets this as `created`/`updated`. Without it the event is
+    # created at the dataset's `seeded_at`, which is fine for a handful of test events but would make every booking in
+    # a months-long history look booked on the same day (gold times "demo booked" from `created`).
+    booked_at: dt.datetime | None = None
+    # When the booking was cancelled: seeding then writes a second, cancelled version at this time. A full sync (no
+    # showDeleted) never returns it, exactly as Google hides a booking cancelled before the client first synced.
+    cancelled_at: dt.datetime | None = None
+
+    @field_validator("booked_at", "cancelled_at")
+    @classmethod
+    def booking_times_must_have_an_offset(cls, value: dt.datetime | None) -> dt.datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("needs a UTC offset, e.g. 2026-11-18T09:15:00+08:00")
+        return value
+
+    @model_validator(mode="after")
+    def cancellation_follows_a_single_booking(self) -> DatasetEvent:
+        # A series cancelled as a whole is not something the demo needs; one occurrence is cancelled by event_id in a
+        # scripted change instead. Keeping cancelled_at to single events keeps "cancel the stored event" unambiguous.
+        if self.cancelled_at is not None and self.recurrence is not None:
+            raise ValueError("`cancelled_at` is for single events; cancel a series occurrence with a scripted change")
+        if self.cancelled_at is not None and self.booked_at is not None and self.cancelled_at < self.booked_at:
+            raise ValueError("`cancelled_at` must not be before `booked_at`")
+        return self
 
     @field_validator("recurrence")
     @classmethod

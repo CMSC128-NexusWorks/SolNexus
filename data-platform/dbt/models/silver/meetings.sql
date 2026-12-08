@@ -75,6 +75,10 @@ events as (
         source_event_id,
         -- When the booking first appeared. min() skips a version without an updated time.
         min(source_updated_at) as booked_at,
+        -- Google's own creation time of the event, i.e. when the prospect booked (gold-analytics-v1.md, "Demo
+        -- booked"). booked_at above is when SolNexus first saw a version, which for an event already on the calendar
+        -- at the first sync is the sync, not the booking. min() skips versions without it (the cancellation).
+        min(source_created_at) as created_at,
         -- A reschedule is a timed version whose start differs from the timed version before it. Edits that keep
         -- the time (a new description, an attendee's reply) and the cancellation itself are not reschedules.
         cast(count(*) filter (
@@ -97,6 +101,7 @@ meetings as (
         timed.ends_at,
         timed.event_timezone,
         e.booked_at,
+        e.created_at,
         newest.source_updated_at as last_changed_at,
         e.reschedule_count,
         e.is_calendly,
@@ -163,6 +168,7 @@ select
     ends_at,
     event_timezone,
     booked_at,
+    created_at,
     last_changed_at,
     reschedule_count,
     is_calendly,

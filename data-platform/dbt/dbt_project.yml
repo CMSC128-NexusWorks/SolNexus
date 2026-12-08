@@ -22,7 +22,22 @@ vars:
   prospect_quiet_after_days: 3
   suggest_close_after_days: 14
 
-# dbt owns only silver. bronze and app are Alembic-owned sources (models/sources.yml).
+  # Gold analytics settings (docs/contracts/gold-analytics-v1.md, "Settings"; Product Owner, December 8, 2026).
+  # Validated by gold_settings(); override per run with --vars (GOLD_* settings in Airflow, see gold.py).
+  business_timezone: Asia/Manila
+  # Business hours: Monday (ISO 1) to business_last_isodow (6 = Saturday), start to end hour, local time.
+  business_day_start_hour: 8
+  business_day_end_hour: 18
+  business_last_isodow: 6
+  response_target_business_hours: 4
+  # Illustrative value of one won clinic in PHP. Always labelled "illustrative": it is not real contract revenue.
+  deal_value_php: 150000
+  # An open journey counts in speed-to-lead win rates only once its first contact is this many days old.
+  speed_to_lead_maturity_days: 30
+  # KPI window; each KPI is compared with the window before it.
+  kpi_period_days: 30
+
+# dbt owns silver and gold. bronze, app and enrichment are Alembic-owned sources (models/sources.yml).
 models:
   solnexus:
     # Staging is inlined into silver as CTEs (ephemeral), so dbt creates no objects outside silver.
@@ -34,3 +49,15 @@ models:
       # A plain `dbt build` still targets silver directly, for local development.
       +schema: "{{ var('silver_schema', 'silver') }}"
       +materialized: table
+    gold:
+      # Built after each silver publication into gold_build (--vars '{gold_schema: gold_build}') and swapped in by
+      # transform_silver_to_gold, exactly as silver is. Plain tables only, never views: silver's swap drops
+      # silver_previous with CASCADE, and a gold view on silver would be dropped with it.
+      +schema: "{{ var('gold_schema', 'gold') }}"
+      +materialized: table
+      +tags: ["gold"]
+      intermediate:
+        # Journey attribution (int_*) is materialised as tables, not ephemeral CTEs, for two reasons: dbt can unit-test
+        # only materialised models, and an operator can query why a message landed in a journey. They are internal:
+        # the API reads only the marts documented in gold-analytics-v1.md.
+        +materialized: table

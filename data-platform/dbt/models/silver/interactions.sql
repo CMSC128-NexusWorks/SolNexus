@@ -29,6 +29,11 @@ open_inquiries as (
     where state = 'open' and external_participant_id is not null
 ),
 
+thread_insights as (
+    -- At most one current insight per thread (stg_enrichment__current_thread_insights), so the join cannot duplicate.
+    select * from {{ ref('stg_enrichment__current_thread_insights') }}
+),
+
 active_mappings as (
     -- At most one active mapping per source key (partial unique index), so joining on the
     -- key cannot duplicate a message row.
@@ -53,6 +58,9 @@ joined as (
         r.clinic_id as resolved_clinic_id,
         am.mapping_id as active_mapping_id,
         oi.inquiry_id as open_inquiry_id,
+        ti.topic as insight_topic,
+        ti.stage_signal as insight_stage_signal,
+        ti.parser_version as insight_parser_version,
         -- Both checks pass only when the active mapping names the clinic the resolution chose.
         (r.resolution_status = 'linked' and am.clinic_id = r.clinic_id) is true as is_linked
     from messages as m
@@ -67,6 +75,10 @@ joined as (
         on  oi.source_channel = m.source_channel
         and oi.source_account_id = m.source_account_id
         and oi.external_participant_id = m.external_participant_id
+    left join thread_insights as ti
+        on  m.source_channel = 'gmail'
+        and ti.source_account_id = m.source_account_id
+        and ti.source_thread_id = m.source_thread_id
 )
 
 select
@@ -88,13 +100,18 @@ select
     case when is_linked then active_mapping_id end as mapping_id,
     -- A clinic link wins: a message belongs to one lead at most.
     case when not is_linked then open_inquiry_id end as inquiry_id,
-    -- Baseline parser output (columns per docs/contracts/phase1-erd-schema-draft.md):
-    -- suggestions only, never written back to app.clinics.
-    -- Null until the rules get contract sign-off and ingestion fills parsed_payload with
-    -- message text; reserving the columns now keeps the API history shape stable.
-    -- parser_version names the rule set that produced a suggestion (null = no parser ran).
-    cast(null as text) as topic,
-    cast(null as text) as derived_status_code,
+    -- Suggestions (columns per docs/contracts/phase1-erd-schema-draft.md), never written back to app. Since FR-13
+    -- they come from the thread's current AI insight (conversation-enrichment-v1.md); parser_version names the
+    -- provider, model and prompt ('llm:gemini:<model>/v1'), and is null when no insight applies.
+    insight_topic as topic,
+    -- The AI's latest sales signal as a status suggestion. Staff still change the status; this never does.
+    case insight_stage_signal
+        when 'demo_requested' then 'awaiting_demo'
+        when 'proposal_sent' then 'proposal_sent'
+        when 'chose_competitor' then 'closed'
+        when 'not_interested' then 'closed'
+    end as derived_status_code,
     cast(null as date) as derived_next_action_date,
-    cast(null as text) as parser_version
+    case when insight_topic is not null or insight_stage_signal is not null then insight_parser_version end
+        as parser_version
 from joined

@@ -13,6 +13,13 @@ select
     source_etag,
     -- Google's "updated" time of this version; orders versions. Null only if Google omitted it.
     source_updated_at,
+    -- Google's "created" time: when the event, i.e. the booking, was made. Only this timestamp is read from
+    -- raw_payload. Gold times "Demo booked" from it; a version without it (Google's minimal cancellation) is null.
+    -- A malformed value is treated as missing rather than failing the whole silver build.
+    case
+        when raw_payload ->> 'created' ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$'
+            then (raw_payload ->> 'created')::timestamptz
+    end as source_created_at,
     -- Google's own vocabulary ('confirmed', 'tentative', 'cancelled'); silver.meetings maps it.
     event_status,
     -- The Calendly invitee (never a guest), or the single external attendee. Null on Google's minimal

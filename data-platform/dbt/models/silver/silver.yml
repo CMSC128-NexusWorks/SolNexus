@@ -64,9 +64,9 @@ models:
                 to: source('app', 'lead_inquiries')
                 field: inquiry_id
       - name: topic
-        description: Parser suggestion for the message topic. Null until baseline rules are approved.
+        description: The thread's current AI insight topic (FR-13), a suggestion; null without an insight.
       - name: derived_status_code
-        description: Parser status suggestion. Never changes app.clinics or creates a status event.
+        description: Status suggested by the AI's sales signal (FR-13). Never changes app.clinics or creates a status event.
         tests:
           - accepted_values:
               arguments:
@@ -74,7 +74,7 @@ models:
       - name: derived_next_action_date
         description: Parser next-action date suggestion. Never changes app.clinics.next_action_date.
       - name: parser_version
-        description: Rule set that produced topic/derived_status_code/derived_next_action_date; null when no parser ran.
+        description: "What produced the suggestions: 'llm:<provider>:<model>/<prompt_version>'; null when nothing did."
 
   - name: leads
     description: >
@@ -160,6 +160,22 @@ models:
           - accepted_values:
               arguments:
                 values: ['demo_upcoming', 'demo_follow_up', 'reply_owed', 'suggest_close', 'prospect_quiet']
+      # AI insight of the lead's most recently active thread (FR-13, conversation-enrichment-v1.md). Suggestions only.
+      - name: ai_summary
+        description: The AI's summary of the conversation; null without a current insight.
+      - name: ai_urgency
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['low', 'medium', 'high']
+      - name: ai_intent
+        description: The prospect's main reason for writing, as the AI read it.
+      - name: ai_insight
+        description: The whole validated ConversationInsight JSON (objections, pain points, sentiment, next step).
+      - name: ai_parser_version
+        description: "'llm:<provider>:<model>/<prompt_version>' of the insight."
+      - name: ai_generated_at
+        description: When the insight was extracted.
 
   - name: meetings
     description: >
@@ -190,6 +206,10 @@ models:
         description: Latest scheduled start; a cancelled meeting keeps the time it was cancelled from.
       - name: booked_at
         description: The first version's Google "updated" time, when the booking appeared.
+      - name: created_at
+        description: >
+          Google's "created" time of the event: when the prospect booked. Null when no stored version carries it.
+          Gold times "Demo booked" from it, falling back to booked_at (gold-analytics-v1.md).
       - name: last_changed_at
         description: The latest version's Google "updated" time.
       - name: reschedule_count

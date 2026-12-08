@@ -40,6 +40,21 @@ def test_shipped_dataset_uses_synthetic_addresses_only():
     assert addresses and all(address.endswith(".example.test") for address in addresses), sorted(addresses)
 
 
+# Every dataset file the mock can be started with, so a new one (e.g. the generated demo dataset) is held to the same
+# rules as the hand-written one: valid, playable, and synthetic addresses only.
+ALL_DATASETS = sorted(DATASETS_DIR.glob("*.json"))
+
+
+@pytest.mark.parametrize("path", ALL_DATASETS, ids=lambda path: path.stem)
+def test_every_dataset_is_valid_playable_and_synthetic(path):
+    dataset, problems = read_dataset_or_problems(path)
+
+    assert problems == []
+    assert find_unplayable_dataset_parts(dataset, path.name) == []
+    addresses = set(re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", path.read_text(encoding="utf-8")))
+    assert addresses and all(address.endswith(".example.test") for address in addresses), sorted(addresses)
+
+
 def test_unknown_field_and_bad_values_are_all_reported_together(tmp_path):
     data = shipped_dataset_dict()
     data["mailbox"]["messages"][0]["subjct"] = "typo in the field name"

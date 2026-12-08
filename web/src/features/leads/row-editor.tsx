@@ -4,7 +4,15 @@ import { Input } from "@/components/ui/input";
 import { FieldSelect } from "./field-select";
 import { type RowChanges } from "@/lib/api/leads";
 import { ApiError } from "@/lib/api/client";
-import { STATUS_LABELS, type LeadRow, type StatusCode } from "@/lib/api/types";
+import {
+  CLOSE_OUTCOME_LABELS,
+  LOST_REASON_LABELS,
+  STATUS_LABELS,
+  type CloseOutcome,
+  type LeadRow,
+  type LostReason,
+  type StatusCode,
+} from "@/lib/api/types";
 import { Button } from "@/components/ui/button";
 
 const fields = {
@@ -27,10 +35,51 @@ export function RowEditor({ row, close }: { row: LeadRow; close: () => void }) {
   const refresh = useRefreshLeads();
   const [draft, setDraft] = useState<RowChanges>({});
   const [reason, setReason] = useState("");
+  // Close-outcome problems are shown only after a save attempt, then recomputed live so choosing a value clears them.
+  const [triedToSave, setTriedToSave] = useState(false);
   const mutation = useLeadUpdate(row, close);
   const error = mutation.error;
+  // Closing records an outcome (gold-analytics-v1.md, D3): won or lost, and why it was lost. An inquiry can only be
+  // closed as lost (to win, confirm the clinic first), so its outcome is fixed and only the reason is asked.
+  const draftValue = <K extends keyof RowChanges>(key: K) =>
+    Object.prototype.hasOwnProperty.call(draft, key) ? draft[key] : row[key];
+  const closing = draftValue("status_code") === "closed";
+  const outcome: CloseOutcome | null | undefined =
+    row.record_type === "inquiry" && closing ? "lost" : draftValue("close_outcome");
+  function setStatus(status: StatusCode | null) {
+    const next: RowChanges = { ...draft, status_code: status };
+    if (status === "closed") {
+      if (row.record_type === "inquiry") next.close_outcome = "lost";
+    } else {
+      // The API rejects an outcome on an open lead and clears the stored one, so the draft drops it too.
+      delete next.close_outcome;
+      delete next.lost_reason;
+    }
+    setDraft(next);
+  }
+  // The same close rules the API applies (writes.apply_close_rules), checked before sending, because the form is
+  // noValidate and a select's `required` alone never blocks it. Without this an unanswered "Lost reason" on an inquiry
+  // used to fall back to "no response": an invented reason that then counted in the analytics. The rules apply only
+  // when the draft closes the lead or touches its outcome, so a legacy closed clinic (no outcome) stays editable.
+  const closesNow = draft.status_code === "closed" && row.status_code !== "closed";
+  const touchesOutcome = "close_outcome" in draft || "lost_reason" in draft;
+  const closeIssues: Partial<Record<"close_outcome" | "lost_reason", string>> = {};
+  if (closing && (closesNow || touchesOutcome)) {
+    if (!outcome) closeIssues.close_outcome = "Choose won or lost";
+    else if (outcome === "lost" && !draftValue("lost_reason"))
+      closeIssues.lost_reason = "Choose why the lead was lost";
+  }
+  const apiIssue = (field: string) => {
+    const issue =
+      error instanceof ApiError ? error.details.find((d) => d.field === field) : undefined;
+    return issue && (issue.reason ?? issue.message);
+  };
+  const fieldError = (field: "close_outcome" | "lost_reason") =>
+    (triedToSave ? closeIssues[field] : undefined) ?? apiIssue(field);
   function submit(e: FormEvent) {
     e.preventDefault();
+    setTriedToSave(true);
+    if (Object.keys(closeIssues).length > 0) return;
     mutation.mutate({ changes: draft, reason });
   }
   return (
@@ -91,14 +140,52 @@ export function RowEditor({ row, close }: { row: LeadRow; close: () => void }) {
               ? draft.status_code
               : row.status_code) ?? ""
           }
-          onChange={(value) =>
-            setDraft({ ...draft, status_code: (value || null) as StatusCode | null })
-          }
+          onChange={(value) => setStatus((value || null) as StatusCode | null)}
           options={[
             { value: "", label: "Unknown" },
             ...Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label })),
           ]}
         />
+        {closing && row.record_type === "clinic" && (
+          <FieldSelect
+            label="Outcome"
+            required
+            error={fieldError("close_outcome")}
+            value={outcome ?? ""}
+            onChange={(value) => {
+              const next: RowChanges = {
+                ...draft,
+                close_outcome: (value || null) as CloseOutcome | null,
+              };
+              if (value !== "lost") next.lost_reason = null;
+              setDraft(next);
+            }}
+            options={[
+              { value: "", label: "Choose won or lost" },
+              ...Object.entries(CLOSE_OUTCOME_LABELS).map(([value, label]) => ({ value, label })),
+            ]}
+          />
+        )}
+        {closing && row.record_type === "inquiry" && (
+          <p className="self-end text-sm text-muted-foreground">
+            An inquiry closes as lost. To record a win, confirm the clinic name first.
+          </p>
+        )}
+        {closing && outcome === "lost" && (
+          <FieldSelect
+            label="Lost reason"
+            required
+            error={fieldError("lost_reason")}
+            value={(draftValue("lost_reason") as LostReason | null | undefined) ?? ""}
+            onChange={(value) =>
+              setDraft({ ...draft, lost_reason: (value || null) as LostReason | null })
+            }
+            options={[
+              { value: "", label: "Choose a reason" },
+              ...Object.entries(LOST_REASON_LABELS).map(([value, label]) => ({ value, label })),
+            ]}
+          />
+        )}
         <label className="grid gap-1 text-sm">
           Reason (required for a name correction)
           <Input

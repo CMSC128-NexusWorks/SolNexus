@@ -54,6 +54,10 @@ INQUIRY_FIELDS = FIELDS[:7]
 
 # Follow-up signals (lead-follow-up-v1.md) as of the last silver publication; null before a lead's first one.
 SNAPSHOT_SIGNALS = "s.intent, s.waiting_on, s.suggested_action"
+# The AI insight of the lead's most recently active thread (FR-13, conversation-enrichment-v1.md), as of the last silver
+# publication. Folded into one `insight` object (or null) by attach_insight before the row leaves the API.
+SNAPSHOT_INSIGHT = "s.ai_summary, s.ai_urgency, s.ai_intent, s.ai_insight, s.ai_parser_version, s.ai_generated_at"
+INSIGHT_COLUMNS = ("ai_summary", "ai_urgency", "ai_intent", "ai_insight", "ai_parser_version", "ai_generated_at")
 # The suggested actions in their rule order (lead-follow-up-v1.md), as one-character keys for keyset paging.
 SUGGESTED_ACTION_RANK = """(CASE suggested_action WHEN 'demo_upcoming' THEN '1' WHEN 'demo_follow_up' THEN '2'
  WHEN 'reply_owed' THEN '3' WHEN 'suggest_close' THEN '4' WHEN 'prospect_quiet' THEN '5' END)"""
@@ -95,10 +99,12 @@ def effective_sql():
     ), effective AS (
       SELECT c.clinic_id AS lead_id, 'clinic'::text AS record_type, c.clinic_id,
         c.clinic_name, 'confirmed'::text AS clinic_name_state, {shared}, c.version,
+        -- The close outcome (gold-analytics-v1.md): null while open, and on clinics closed before outcomes existed.
+        c.close_outcome, c.lost_reason,
         act.last_contact_at, coalesce(act.channels, ARRAY[]::text[]) AS channels,
         (s.lead_id IS NULL OR s.version <> c.version) AS pending_projection,
         NULL::text AS next_action, ''::text AS search_identity, act.latest_topic,
-        cm.next_meeting_at, {SNAPSHOT_SIGNALS},
+        cm.next_meeting_at, {SNAPSHOT_SIGNALS}, {SNAPSHOT_INSIGHT},
         -- A clinic is confirmed: nothing is proposed for it.
         NULL::text AS proposed_clinic_name, NULL::text AS proposed_contact_person,
         NULL::text AS proposed_contact_number, NULL::text AS proposal_source
@@ -107,19 +113,59 @@ def effective_sql():
       LEFT JOIN silver.leads s ON s.lead_id=c.clinic_id AND s.record_type='clinic'
       UNION ALL
       SELECT i.inquiry_id, 'inquiry', NULL::uuid, NULL, 'unknown', {inquiry}, i.version,
+        -- Only open inquiries are listed, and an open inquiry has no outcome yet.
+        NULL::text AS close_outcome, NULL::text AS lost_reason,
         NULL::timestamptz, ARRAY[i.source_channel],
         (s.lead_id IS NULL OR s.version <> i.version),
         -- A booking inquiry's form named a clinic: staff confirm that proposal instead of emailing to ask.
         CASE WHEN s.proposed_clinic_name IS NOT NULL THEN 'confirm_proposed_name' ELSE 'request_clinic_name' END,
         concat_ws(' ',i.source_channel,i.source_account_id,i.external_participant_id,s.proposed_clinic_name),
         NULL::text AS latest_topic,
-        im.next_meeting_at, {SNAPSHOT_SIGNALS},
+        im.next_meeting_at, {SNAPSHOT_SIGNALS}, {SNAPSHOT_INSIGHT},
         s.proposed_clinic_name, s.proposed_contact_person, s.proposed_contact_number, s.proposal_source
       FROM app.lead_inquiries i
       LEFT JOIN inquiry_meetings im USING(inquiry_id)
       LEFT JOIN silver.leads s ON s.lead_id=i.inquiry_id AND s.record_type='inquiry'
       WHERE i.state='open'
     )"""
+
+
+def parse_parser_version(value: str | None) -> tuple[str | None, str | None, str | None]:
+    """'llm:<provider>:<model>/<prompt_version>' -> (provider, model, prompt_version); Nones when absent or unexpected."""
+    if not value or not value.startswith("llm:") or "/" not in value:
+        return None, None, None
+    rest, prompt_version = value[len("llm:"):].rsplit("/", 1)
+    provider, _, model = rest.partition(":")
+    return provider or None, model or None, prompt_version or None
+
+
+def attach_insight(row: dict) -> dict:
+    """Replace the ai_* snapshot columns with one `insight` object, or null when the lead has no current insight.
+
+    An AI suggestion, never staff-verified (the dashboard says so). Only schema-validated fields are passed on;
+    the evidence message ids stay internal.
+    """
+    columns = {name: row.pop(name, None) for name in INSIGHT_COLUMNS}
+    if not columns["ai_summary"]:
+        row["insight"] = None
+        return row
+    fields = columns["ai_insight"] or {}
+    provider, model, prompt_version = parse_parser_version(columns["ai_parser_version"])
+    row["insight"] = dict(
+        summary=columns["ai_summary"],
+        urgency=columns["ai_urgency"],
+        intent=columns["ai_intent"],
+        topic=fields.get("topic"),
+        objections=fields.get("objections") or [],
+        pain_points=fields.get("pain_points") or [],
+        sentiment=fields.get("sentiment"),
+        suggested_next_step=fields.get("suggested_next_step"),
+        provider=provider,
+        model=model,
+        prompt_version=prompt_version,
+        generated_at=columns["ai_generated_at"],
+    )
+    return row
 
 
 def metadata(conn):
@@ -251,6 +297,7 @@ def list_leads(
         row.pop("search_identity", None)
         for i in range(len(sort)):
             row.pop(f"_k{i}")
+        attach_insight(row)
     return dict(items=rows, next_cursor=token, **metadata(conn))
 
 
@@ -268,7 +315,7 @@ def detail(conn, lead_id):
         raise ApiError(404, "not_found", "Lead not found")
     result = dict(rows[0])
     result.pop("search_identity", None)
-    return result
+    return attach_insight(result)
 
 
 def history(conn, lead_id, limit=50, cursor=None):

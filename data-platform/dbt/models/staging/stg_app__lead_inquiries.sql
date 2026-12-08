@@ -16,5 +16,14 @@ select
     next_step,
     calling_notes,
     state,
-    version
+    version,
+    -- Gold (gold-analytics-v1.md) needs an inquiry's whole life, not only its open state: where it started, when it
+    -- closed, and how. created_at is the ingestion time; gold dates the journey from its origin message or booking.
+    origin_raw_message_id,
+    origin_raw_calendar_event_id,
+    created_at,
+    closed_at,
+    confirmed_clinic_id,
+    close_outcome,
+    lost_reason
 from {{ source('app', 'lead_inquiries') }}

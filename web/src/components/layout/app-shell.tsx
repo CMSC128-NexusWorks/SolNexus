@@ -27,13 +27,20 @@ export function AppShell() {
   return (
     <div className="flex min-h-svh flex-col">
       <header className="border-b bg-muted/40">
-        <div className="mx-auto grid h-16 max-w-7xl grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 sm:px-6">
+        {/* Wraps on narrow screens: with Leads and Analytics links the nav no longer fits a phone-width row. */}
+        <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:grid md:h-16 md:grid-cols-[1fr_auto_1fr] md:py-0">
           <Link to="/" className="flex items-center gap-3 font-semibold">
             <span aria-hidden className="size-7 rounded-sm bg-muted-foreground/30" />
             SolNexus
           </Link>
           <SyncStatus />
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button variant="ghost" size="sm" asChild>
+              <Link to="/">Leads</Link>
+            </Button>
+            <Button variant="ghost" size="sm" asChild>
+              <Link to="/analytics">Analytics</Link>
+            </Button>
             <Button variant="ghost" size="sm" asChild>
               <Link to="/imports">Import workbook</Link>
             </Button>

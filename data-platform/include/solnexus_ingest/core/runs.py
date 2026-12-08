@@ -37,6 +37,9 @@ log = logging.getLogger(__name__)
 GMAIL_INGEST = "gmail_ingest"
 CALENDAR_INGEST = "calendar_ingest"
 SILVER_PUBLISH = "silver_publish"
+# Phase 2 (migration 0034): gold analytics publication (FR-15) and LLM conversation enrichment (FR-13).
+GOLD_PUBLISH = "gold_publish"
+CONVERSATION_ENRICH = "conversation_enrich"
 
 ERROR_SUMMARY_MAX = 300
 # A single- or double-quoted span, the usual way exception messages embed the value they choke on.
@@ -98,7 +101,8 @@ def mark_succeeded(
     """Mark the run succeeded. Does NOT commit, so the caller can commit it with the work it reports.
 
     If the run already succeeded (a cleared rerun), the first success and its counts are kept.
-    data_as_of is required for silver_publish (the build's snapshot time) and must be None otherwise.
+    data_as_of is required for silver_publish and gold_publish (the build's snapshot time) and must be None
+    otherwise (a CHECK constraint enforces this).
     """
     with conn.cursor() as cur:
         cur.execute(
@@ -149,6 +153,8 @@ def mark_unfinished(
 def airflow_failure_callbacks(pipeline: str) -> dict[str, Callable[[dict], None]]:
     """on_retry_callback / on_failure_callback task arguments that record the run's state.
 
+    The failure callback also sends the one alert email for the run (core/alerts.py, pipeline-alerts-v1.md).
+
     The callbacks run after the task's exception, in the task's own process. They must never raise:
     a callback error would only hide the real failure in the log, and the run row is a summary.
     """
@@ -173,7 +179,16 @@ def airflow_failure_callbacks(pipeline: str) -> dict[str, Callable[[dict], None]
         except Exception:  # noqa: BLE001 - see docstring
             log.exception("could not record %s run status", pipeline)
 
+    def record_final_failure(context: dict) -> None:
+        record(context, will_retry=False)
+        # FR-18 / SNX-42: email only here, after the last retry. on_retry_callback never alerts, so a transient
+        # failure that later succeeds sends nothing. Imported lazily: alerts imports summarize_error from this module.
+        # send_failure_alert never raises, and it is called even if recording the run status failed above.
+        from solnexus_ingest.core.alerts import send_failure_alert
+
+        send_failure_alert(context, pipeline)
+
     return {
         "on_retry_callback": lambda context: record(context, will_retry=True),
-        "on_failure_callback": lambda context: record(context, will_retry=False),
+        "on_failure_callback": record_final_failure,
     }

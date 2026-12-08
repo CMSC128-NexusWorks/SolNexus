@@ -7,7 +7,7 @@ from airflow.models import DagBag
 from airflow.timetables.datasets import DatasetOrTimeSchedule
 from airflow.timetables.trigger import CronTriggerTimetable
 
-from solnexus_ingest.core.orchestration import CALENDAR_BRONZE, GMAIL_BRONZE
+from solnexus_ingest.core.orchestration import CALENDAR_BRONZE, ENRICHMENT_UPDATED, GMAIL_BRONZE, SILVER_PUBLISHED
 from solnexus_ingest.master_scans import MasterScanSettings
 
 DAGS_DIR = Path(__file__).resolve().parents[1] / "dags"
@@ -20,7 +20,13 @@ def dagbag() -> DagBag:
 
 def test_dags_import_without_errors(dagbag):
     assert dagbag.import_errors == {}
-    assert set(dagbag.dag_ids) == {"ingest_email", "ingest_calendar", "transform_bronze_to_silver"}
+    assert set(dagbag.dag_ids) == {
+        "ingest_email",
+        "ingest_calendar",
+        "transform_bronze_to_silver",
+        "transform_silver_to_gold",
+        "enrich_conversations",
+    }
 
 
 def test_ingest_email_runs_hourly_one_at_a_time(dagbag):
@@ -65,7 +71,10 @@ def test_silver_runs_after_ingestion_and_hourly_as_a_fallback(dagbag):
     condition = dag.timetable.dataset_condition
     # Either ingest triggers silver: an "any" condition, not "all" (which a plain list would mean).
     assert type(condition).__name__ == "DatasetAny"
-    assert sorted(uri for uri, _ in condition.iter_datasets()) == sorted([GMAIL_BRONZE.uri, CALENDAR_BRONZE.uri])
+    # New AI insights (FR-13) rebuild silver too, so the dashboard shows them.
+    assert sorted(uri for uri, _ in condition.iter_datasets()) == sorted(
+        [GMAIL_BRONZE.uri, CALENDAR_BRONZE.uri, ENRICHMENT_UPDATED.uri]
+    )
     assert dag.max_active_runs == 1  # runs share the silver_build staging schema
 
 
@@ -74,6 +83,25 @@ def test_silver_publishes_only_after_the_build(dagbag):
     build, publish = dag.get_task("build_silver"), dag.get_task("publish_silver")
 
     assert publish.upstream_task_ids == {"build_silver"}
+    for task in (build, publish):
+        assert task.on_retry_callback and task.on_failure_callback
+        assert task.retries == 2
+
+
+def test_only_a_successful_silver_publication_announces_new_silver(dagbag):
+    dag = dagbag.dags["transform_bronze_to_silver"]
+
+    assert dag.get_task("publish_silver").outlets == [SILVER_PUBLISHED]
+    assert dag.get_task("build_silver").outlets == []
+
+
+def test_gold_runs_after_every_silver_publication_one_at_a_time(dagbag):
+    dag = dagbag.dags["transform_silver_to_gold"]
+
+    assert [uri for uri, _ in dag.timetable.dataset_condition.iter_datasets()] == [SILVER_PUBLISHED.uri]
+    assert dag.max_active_runs == 1 and not dag.catchup  # runs share the gold_build staging schema
+    build, publish = dag.get_task("build_gold"), dag.get_task("publish_gold")
+    assert publish.upstream_task_ids == {"build_gold"}
     for task in (build, publish):
         assert task.on_retry_callback and task.on_failure_callback
         assert task.retries == 2
@@ -105,3 +133,14 @@ def test_ingest_calendar_talks_to_the_master_over_http_only():
     source = (DAGS_DIR / "ingest_calendar.py").read_text(encoding="utf-8")
 
     assert "from services" not in source and "import services" not in source
+
+
+def test_enrichment_runs_after_silver_and_announces_only_new_insights(dagbag):
+    dag = dagbag.dags["enrich_conversations"]
+
+    assert [uri for uri, _ in dag.timetable.dataset_condition.iter_datasets()] == [SILVER_PUBLISHED.uri]
+    assert dag.max_active_runs == 1 and not dag.catchup
+    task = dag.get_task("extract_insights")
+    # Emitted only on success; "nothing new" is a skip, which ends the silver -> enrichment loop.
+    assert task.outlets == [ENRICHMENT_UPDATED]
+    assert task.on_retry_callback and task.on_failure_callback and task.retries == 2

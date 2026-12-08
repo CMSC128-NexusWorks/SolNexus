@@ -1,0 +1,141 @@
+version: 2
+
+# Gold analytics (docs/contracts/gold-analytics-v1.md). Built from the PUBLISHED silver at silver's snapshot time and
+# swapped in atomically by transform_silver_to_gold. Composite keys are tested as one expression, since the project
+# has no package dependencies.
+
+models:
+  - name: lead_journeys
+    description: One row per lead journey (a clinic with its confirmed inquiries, or an unconfirmed inquiry).
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "record_type || ':' || lead_id"
+    columns:
+      - name: record_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['clinic', 'inquiry']
+      - name: lead_id
+        data_tests: [not_null]
+      - name: channel
+        description: First touch. calendly, email, outreach, or imported (no conversation at all).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['calendly', 'email', 'outreach', 'imported']
+      - name: journey_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['open', 'won', 'lost', 'closed_unknown']
+      - name: stage_rank
+        description: Furthest stage reached, 0 (never contacted) to 5 (won); earlier stages count as reached.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2, 3, 4, 5]
+                quote: false
+      - name: outcome
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['won', 'lost']
+      - name: first_response_bucket
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['under_1h', '1h_to_4h', '4h_to_1_business_day', 'over_1_business_day', 'no_reply']
+      - name: deal_value_php
+        description: Illustrative value of a won journey (dbt var deal_value_php). Never real contract revenue.
+
+  - name: response_turns
+    description: One row per customer turn; answered by the next outbound message of the same journey.
+    columns:
+      - name: turn_id
+        description: The turn's first inbound message (raw_message_id).
+        data_tests: [unique, not_null]
+      - name: business_seconds
+        description: Business-hours duration; null when unanswered (never 0).
+      - name: is_unanswered
+        data_tests: [not_null]
+
+  - name: funnel_monthly
+    description: Cohort month x channel x stage. journeys_reached counts "reached this stage or beyond".
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "cohort_month || ':' || channel || ':' || stage_number"
+    columns:
+      - name: channel
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['all', 'calendly', 'email', 'outreach']
+
+  - name: response_time_weekly
+    description: ISO week (Asia/Manila) x channel; medians and p90 over answered turns.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "week_start || ':' || channel"
+
+  - name: speed_to_lead
+    description: Win rate of mature journeys by first-response bucket and channel.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "bucket || ':' || channel"
+
+  - name: lost_reasons
+    description: Lost journeys per close month and reason code.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "close_month || ':' || lost_reason"
+    columns:
+      - name: lost_reason
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['no_response', 'not_interested', 'price', 'chose_competitor', 'duplicate', 'other']
+
+  - name: objections
+    description: Journeys whose latest AI insight names each objection code (an AI suggestion, not staff-verified).
+    columns:
+      - name: objection
+        data_tests: [unique, not_null]
+
+  - name: kpi_summary
+    description: Each KPI for the last kpi_period_days and the window before it.
+    columns:
+      - name: metric
+        data_tests: [unique, not_null]
+
+  - name: leads_at_risk
+    description: Open journeys whose latest customer turn is unanswered past the response target.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "record_type || ':' || lead_id"
+
+  - name: inbound_heatmap
+    description: First contacts and inbound messages per Asia/Manila day of week and hour, last 90 days.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "isodow || ':' || hour"
+
+  - name: data_coverage
+    description: What the analytics leave out or cannot know, with counts.
+    columns:
+      - name: check_name
+        data_tests: [unique, not_null]
+
+  - name: build_info
+    description: The snapshot (as_of) and settings of this gold build. Exactly one row.

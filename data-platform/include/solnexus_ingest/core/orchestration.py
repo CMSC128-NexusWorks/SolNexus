@@ -35,3 +35,12 @@ CALENDAR_BRONZE = Dataset("solnexus://bronze/raw_calendar_events/google_calendar
 
 # Schedules are crons in Manila time, so they read the way SolTech staff talk about them.
 SCHEDULE_TIMEZONE = "Asia/Manila"
+
+# transform_bronze_to_silver emits this when publish_silver swaps a new silver in. Gold analytics and conversation
+# enrichment are scheduled on it, so they always describe the silver staff currently see (gold-analytics-v1.md).
+SILVER_PUBLISHED = Dataset("solnexus://silver/published")
+
+# enrich_conversations emits this only when a run stored new successful insights. Silver is scheduled on it too, so
+# the dashboard shows the new AI summaries; the next enrichment run then finds nothing new and emits nothing, which
+# ends the silver -> enrichment -> silver loop (conversation-enrichment-v1.md, "Pipeline").
+ENRICHMENT_UPDATED = Dataset("solnexus://enrichment/conversation_extractions")

@@ -8,6 +8,8 @@ export const MOCK_SCENARIOS = {
   "pipeline-failed": "Failed pipeline",
   "pipeline-stale": "Stale pipeline",
   "validation-error": "Row validation error",
+  "analytics-empty": "Analytics not built yet",
+  "analytics-insufficient": "Analytics with too little data",
 } as const;
 export type MockScenario = keyof typeof MOCK_SCENARIOS;
 const key = "solnexus.mock-scenario";

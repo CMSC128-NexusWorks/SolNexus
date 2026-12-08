@@ -14,6 +14,7 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import { RowEditor } from "./row-editor";
+import { UrgencyBadge } from "./insight";
 
 /**
  * Links and buttons stay separate so keyboard navigation and editing never trigger each other.
@@ -82,6 +83,7 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                       Suggested: {SUGGESTED_ACTIONS[row.suggested_action].label}
                     </div>
                   )}
+                  <UrgencyBadge insight={row.insight} />
                 </TableCell>
                 <TableCell className="p-3">{row.latest_topic ?? "No suggested topic"}</TableCell>
                 <TableCell className="p-3">{row.next_step ?? "—"}</TableCell>

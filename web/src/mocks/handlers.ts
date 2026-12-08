@@ -16,6 +16,7 @@ import type {
   PipelineStatus,
 } from "@/lib/api/types";
 
+import { mockAtRisk, mockOverview, mockResponseTimes, type AnalyticsMockState } from "./analytics";
 import { getMockScenario } from "./scenarios";
 import { MOCK_CREDENTIALS } from "./credentials";
 import {
@@ -82,6 +83,16 @@ function validation(field: string, reason: string) {
     },
     { status: 422 },
   );
+}
+
+/** Which analytics the mock serves: before gold's first build, nearly no data yet, or the full synthetic story. */
+function analyticsState(): AnalyticsMockState {
+  const scenario = getMockScenario();
+  return scenario === "analytics-empty"
+    ? "empty"
+    : scenario === "analytics-insufficient"
+      ? "insufficient"
+      : "normal";
 }
 
 // A mock read must not advance publication time any more than a real read does.
@@ -186,6 +197,25 @@ function recountMockImport() {
 }
 
 export const handlers = [
+  // Gold analytics (FR-15). Ranges mirror the API's Query limits, so a bad request gets the same 422.
+  ...(
+    [
+      ["/analytics/overview", "months", 6, 1, 12, mockOverview],
+      ["/analytics/response-times", "weeks", 26, 4, 52, mockResponseTimes],
+      ["/analytics/at-risk", "limit", 20, 1, 100, mockAtRisk],
+    ] as const
+  ).map(([path, name, fallback, min, max, build]) =>
+    http.get(api(path), async ({ request }) => {
+      if (!mockSessionUser()) return unauthorized();
+      const failure = await readFailure();
+      if (failure) return failure;
+      const raw = new URL(request.url).searchParams.get(name);
+      const value = raw === null ? fallback : Number(raw);
+      if (!Number.isInteger(value) || value < min || value > max)
+        return validation(name, `Use a whole number from ${min} to ${max}`);
+      return HttpResponse.json(build(value, new Date(publishedSnapshot), analyticsState()));
+    }),
+  ),
   http.get(api("/pipeline/status"), async () => {
     if (!mockSessionUser()) return unauthorized();
     const failure = await readFailure();
@@ -200,9 +230,12 @@ export const handlers = [
       last_run_status: status,
       is_stale: scenario === "pipeline-stale",
       stale_after_minutes: 120,
-      // Every pipeline the API lists (one row each, even before a first run): both ingests, then the publish.
+      // Every pipeline the API lists (one row each, even before a first run), in the API's alphabetical order:
+      // both ingests, AI enrichment and gold analytics, then the silver publish.
       pipelines: [
-        ...(["calendar_ingest", "gmail_ingest"] as const).map((pipeline) => ({
+        ...(
+          ["calendar_ingest", "conversation_enrich", "gmail_ingest", "gold_publish"] as const
+        ).map((pipeline) => ({
           pipeline,
           last_run_status: "succeeded" as const,
           last_run_started_at: published,
@@ -298,6 +331,14 @@ export const handlers = [
           "confirmation_evidence_required",
           "Clinic name requires staff-reviewed reply evidence",
         );
+      // Mirrors the API's close rules (gold-analytics-v1.md): an inquiry closes through its own endpoint, and a
+      // clinic close names its outcome.
+      if (kind === "inquiries" && (body.status_code === "closed" || "close_outcome" in body))
+        return error(422, "use_close_endpoint", "Close an inquiry with POST /inquiries/{id}/close");
+      if (kind === "clinics" && body.status_code === "closed" && !body.close_outcome)
+        return validation("close_outcome", "Choose won or lost when closing");
+      if (kind === "clinics" && body.close_outcome === "lost" && !body.lost_reason)
+        return validation("lost_reason", "Say why the lead was lost");
       const inquiryFields = [
         "contact_person",
         "contact_number",
@@ -318,6 +359,8 @@ export const handlers = [
               "province",
               "municipality",
               "address",
+              "close_outcome",
+              "lost_reason",
             ];
       for (const [field, value] of Object.entries(body)) {
         if (![...allowed, "version", "reason"].includes(field))
@@ -369,6 +412,34 @@ export const handlers = [
       }
       return HttpResponse.json(row);
     }),
+  ),
+
+  // Close an inquiry as lost: it leaves the mock's open lists, as it leaves the API's.
+  http.post<{ id: string }, { version?: number; lost_reason?: string; reason?: string }>(
+    api("/inquiries/:id/close"),
+    async ({ params, request }) => {
+      if (!mockSessionUser()) return unauthorized();
+      const body = await request.json();
+      const index = MOCK_LEADS.findIndex(
+        (r) => r.lead_id === params.id && r.record_type === "inquiry",
+      );
+      if (index < 0) return error(404, "not_found", "Lead not found");
+      const inquiry = MOCK_LEADS[index];
+      if (body.version !== inquiry.version)
+        return error(409, "version_conflict", "This row changed. Refresh before retrying.");
+      if (!body.lost_reason) return validation("lost_reason", "Say why the lead was lost");
+      MOCK_LEADS.splice(index, 1);
+      return HttpResponse.json({
+        lead_id: inquiry.lead_id,
+        record_type: "inquiry",
+        version: inquiry.version + 1,
+        state: "closed",
+        status_code: "closed",
+        close_outcome: "lost",
+        lost_reason: body.lost_reason,
+        closed_at: new Date().toISOString(),
+      });
+    },
   ),
 
   // Confirmation, with the API's evidence rules (SNX-74). Seed inquiries have no recorded question/reply pair, so

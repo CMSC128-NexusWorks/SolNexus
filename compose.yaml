@@ -36,6 +36,35 @@ x-airflow-common: &airflow-common
     FOLLOW_UP_REPLY_OWED_AFTER_HOURS: ${FOLLOW_UP_REPLY_OWED_AFTER_HOURS:-}
     FOLLOW_UP_PROSPECT_QUIET_AFTER_DAYS: ${FOLLOW_UP_PROSPECT_QUIET_AFTER_DAYS:-}
     FOLLOW_UP_SUGGEST_CLOSE_AFTER_DAYS: ${FOLLOW_UP_SUGGEST_CLOSE_AFTER_DAYS:-}
+    # Gold analytics settings (docs/contracts/gold-analytics-v1.md, "Settings"). Empty keeps the dbt defaults; dbt
+    # validates each value and fails the gold build, keeping the previous gold, on a bad one.
+    GOLD_BUSINESS_TIMEZONE: ${GOLD_BUSINESS_TIMEZONE:-}
+    GOLD_BUSINESS_DAY_START_HOUR: ${GOLD_BUSINESS_DAY_START_HOUR:-}
+    GOLD_BUSINESS_DAY_END_HOUR: ${GOLD_BUSINESS_DAY_END_HOUR:-}
+    GOLD_BUSINESS_LAST_ISODOW: ${GOLD_BUSINESS_LAST_ISODOW:-}
+    GOLD_RESPONSE_TARGET_BUSINESS_HOURS: ${GOLD_RESPONSE_TARGET_BUSINESS_HOURS:-}
+    GOLD_DEAL_VALUE_PHP: ${GOLD_DEAL_VALUE_PHP:-}
+    GOLD_SPEED_TO_LEAD_MATURITY_DAYS: ${GOLD_SPEED_TO_LEAD_MATURITY_DAYS:-}
+    GOLD_KPI_PERIOD_DAYS: ${GOLD_KPI_PERIOD_DAYS:-}
+    # Conversation enrichment (docs/contracts/conversation-enrichment-v1.md, "Pipeline"). No GEMINI_API_KEY skips the
+    # enrich_conversations DAG, so the stack runs without one. The Gemini free tier may only see synthetic data (D7):
+    # the DAG refuses to start unless LLM_SYNTHETIC_DATA_ONLY=true.
+    LLM_PROVIDER: ${LLM_PROVIDER:-}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    LLM_MODEL: ${LLM_MODEL:-}
+    LLM_SYNTHETIC_DATA_ONLY: ${LLM_SYNTHETIC_DATA_ONLY:-}
+    LLM_REQUESTS_PER_MINUTE: ${LLM_REQUESTS_PER_MINUTE:-}
+    LLM_MAX_THREADS_PER_RUN: ${LLM_MAX_THREADS_PER_RUN:-}
+    # Failure alert email (docs/contracts/pipeline-alerts-v1.md): one per failed run, after the last retry. No
+    # ALERT_SMTP_HOST turns alerts off (recorded as 'disabled' in app.pipeline_alerts). The mock overlay sends to Mailpit.
+    ALERT_SMTP_HOST: ${ALERT_SMTP_HOST:-}
+    ALERT_SMTP_PORT: ${ALERT_SMTP_PORT:-}
+    ALERT_SMTP_USERNAME: ${ALERT_SMTP_USERNAME:-}
+    ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:-}
+    ALERT_SMTP_STARTTLS: ${ALERT_SMTP_STARTTLS:-}
+    ALERT_FROM: ${ALERT_FROM:-}
+    ALERT_TO: ${ALERT_TO:-}
+    ALERT_AIRFLOW_BASE_URL: ${ALERT_AIRFLOW_BASE_URL:-}
   volumes:
     - ./data-platform/dags:/opt/airflow/dags
     - ./data-platform/include:/opt/airflow/include:ro
@@ -75,6 +104,8 @@ services:
       API_HOST: ${API_HOST}
       API_PORT: ${API_PORT}
       PIPELINE_STALE_AFTER_MINUTES: ${PIPELINE_STALE_AFTER_MINUTES:-120}
+      # Labels analytics as synthetic demo data; only the demo overlay sets it true.
+      DEMO_DATA_LABEL: ${DEMO_DATA_LABEL:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
     ports:
@@ -217,6 +248,16 @@ services:
     # Bound to localhost only: the mock has no authentication of its own.
     ports:
       - "127.0.0.1:18090:8090"
+
+  # Mailpit: a fake SMTP server with a web inbox, so failure alerts can be seen locally without a real mailbox
+  # (pipeline-alerts-v1.md). Opt-in with the mock stack; the inbox is http://127.0.0.1:8025. It accepts any mail and
+  # delivers none onward.
+  mailpit:
+    profiles: ["mock"]
+    image: axllent/mailpit:v1.21.8
+    # Bound to localhost only: Mailpit has no authentication.
+    ports:
+      - "127.0.0.1:8025:8025"
 
   # Mock tests and lint: docker compose --profile test run --rm google-workspace-mock-tests
   # Unit tests only (in-process, no database, no network). The project mount is read-only, so caches are off.

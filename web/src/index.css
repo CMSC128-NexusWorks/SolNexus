@@ -81,9 +81,44 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+
+  /* Analytics charts (dataviz reference palette, validated with the dataviz skill's validate_palette.js: the first three
+     categorical slots pass every check; slots 2-3 are under 3:1 on white, so every chart carries visible labels and a
+     table view). Charts use these roles, never raw hex. */
+  --viz-series-1: #257de0;
+  --viz-series-2: #f47230;
+  --viz-series-3: #00b894;
+  --viz-track: #cce3fd; /* meter track: a light step of series 1's ramp */
+  --viz-muted: #c2c2c2; /* de-emphasis gray */
+  --viz-grid: #e7e7e7;
+  --viz-axis: #c2c2c2;
+  --viz-good-text: #006c10;
+  --viz-bad-text: #c52f30;
+  --viz-seq-0: #f3f3f3; /* heatmap: zero */
+  --viz-seq-1: #cce3fd;
+  --viz-seq-2: #84b9f3;
+  --viz-seq-3: #338ced;
+  --viz-seq-4: #1b64be;
+  --viz-seq-5: #0e3d7e;
 }
 
 .dark {
+  /* Dark steps of the same hues, selected for the dark surface (not an automatic flip). */
+  --viz-series-1: #338ced;
+  --viz-series-2: #e76624;
+  --viz-series-3: #00a888;
+  --viz-track: #0e3d7e;
+  --viz-muted: #474747;
+  --viz-grid: #303030;
+  --viz-axis: #474747;
+  --viz-good-text: #53c556;
+  --viz-bad-text: #eb6263;
+  --viz-seq-0: #262626;
+  --viz-seq-1: #0e3d7e;
+  --viz-seq-2: #1757ac;
+  --viz-seq-3: #257de0;
+  --viz-seq-4: #6aabf1;
+  --viz-seq-5: #b6d5f8;
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);

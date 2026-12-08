@@ -1,6 +1,18 @@
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import type { PipelineStatus } from "@/lib/api/types";
 import { usePipelineStatus } from "./queries";
+
+/**
+ * Pipelines whose failure means lead data on these screens may be behind. AI enrichment and gold analytics are
+ * left out: when they fail, lead rows are still current (only an AI summary or the analytics page lags), so staff
+ * are not told that "new messages may be pending". Their failures still reach the team as alert emails (FR-18).
+ */
+const LEAD_DATA_PIPELINES: ReadonlySet<PipelineStatus["pipelines"][number]["pipeline"]> = new Set([
+  "gmail_ingest",
+  "calendar_ingest",
+  "silver_publish",
+]);
 
 /** Failures and aged snapshots keep the last good data visible while making its limits explicit. */
 export function PipelineWarning() {
@@ -20,7 +32,9 @@ export function PipelineWarning() {
   const data = pipeline.data;
   if (!data) return null;
   const failed = data.pipelines.some(
-    (row) => row.last_run_status === "failed" || row.last_run_status === "retrying",
+    (row) =>
+      LEAD_DATA_PIPELINES.has(row.pipeline) &&
+      (row.last_run_status === "failed" || row.last_run_status === "retrying"),
   );
   if (!failed && !data.is_stale && data.published_at) return null;
   return (

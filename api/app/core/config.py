@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     session_cookie_secure: bool = True
     # Operational warning threshold only; this does not promise a connector refresh interval.
     pipeline_stale_after_minutes: int = Field(default=120, ge=1)
+    # True only on the synthetic demo stack (compose.demo.yaml): analytics responses then carry is_demo_data, and the
+    # dashboard shows a "Demo data (synthetic)" badge so nobody mistakes the numbers for SolTech's.
+    demo_data_label: bool = False
 
     @property
     def cors_origin_list(self) -> list[str]:

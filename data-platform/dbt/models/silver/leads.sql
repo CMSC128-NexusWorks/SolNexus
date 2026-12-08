@@ -31,6 +31,28 @@ calendar_versions as (
     select * from {{ ref('stg_bronze__raw_calendar_events') }}
 ),
 
+thread_insights as (
+    select * from {{ ref('stg_enrichment__current_thread_insights') }}
+),
+
+lead_insights as (
+    -- The AI insight of the lead's most recently active thread (conversation-enrichment-v1.md). A suggestion: the
+    -- dashboard labels it "AI suggestion · not staff-verified", and nothing here changes the lead's app row.
+    select distinct on (lt.record_type, lt.lead_id)
+        lt.record_type, lt.lead_id, ti.summary, ti.urgency, ti.customer_intent, ti.fields, ti.parser_version,
+        ti.created_at
+    from (
+        select distinct 'clinic' as record_type, clinic_id as lead_id, source_account_id, source_thread_id
+        from interactions where is_linked and source_thread_id is not null
+        union
+        select distinct 'inquiry', inquiry_id, source_account_id, source_thread_id
+        from interactions where inquiry_id is not null and source_thread_id is not null
+    ) as lt
+    inner join thread_insights as ti
+        on ti.source_account_id = lt.source_account_id and ti.source_thread_id = lt.source_thread_id
+    order by lt.record_type, lt.lead_id, ti.last_message_at desc nulls last, ti.created_at desc
+),
+
 lead_messages as (
     -- Each message belongs to one lead at most (silver.interactions): its clinic when both link checks passed,
     -- otherwise the open inquiry with its exact identity key.
@@ -274,5 +296,13 @@ select
         when waiting_on = 'prospect'
              and last_outbound_at <= {{ snapshot_time() }} - make_interval(days => {{ thresholds['prospect_quiet_after_days'] }})
             then 'prospect_quiet'
-    end as suggested_action
+    end as suggested_action,
+    -- AI insight (FR-13): suggestions only, null when the lead has no current insight.
+    li.summary as ai_summary,
+    li.urgency as ai_urgency,
+    li.customer_intent as ai_intent,
+    li.fields as ai_insight,
+    li.parser_version as ai_parser_version,
+    li.created_at as ai_generated_at
 from signals
+left join lead_insights as li on li.record_type = signals.record_type and li.lead_id = signals.lead_id
