@@ -14,6 +14,13 @@ quietly stale. An alert email closes that gap.
 
 - **One email per failed run, after the last retry.** Retries are normal; the `on_retry_callback` never alerts. Only
   `on_failure_callback` (the task is out of retries) sends. A transient failure that later succeeds sends nothing.
+- **A stuck run fails too (SNX-80).** A task hung inside a blocking call never reaches its own `execution_timeout`, so
+  no task callback would run and the next runs would wait behind it (`max_active_runs=1`). Every DAG therefore has a
+  `dagrun_timeout` above its slowest healthy run with every retry used: 3 hours, or 4 for `enrich_conversations`
+  (`tests/test_dags.py` checks the margin). Past it, the DAG's `on_failure_callback` marks the run `failed` in
+  `app.pipeline_runs` ("the run passed its time limit") and sends the alert. That email names no task, because the
+  callback cannot tell which task hung: `task_id` is `(whole run)` and `try_number` is 0. When a task failed first,
+  the run's alert is already claimed and its row already `failed`, so nothing more is sent or overwritten.
 - **Deduplicated per run.** `app.pipeline_alerts` has one row per (`dag_id`, `airflow_run_id`). The row is inserted,
   and committed, before the send, so a second failing task in the same run or a repeated callback sends nothing more.
 - **The warehouse being down doesn't silence the alert.** If the claim row can't be written (the database may be why
@@ -52,7 +59,7 @@ Acceptance needs one real send to a team inbox (live evidence), recorded in the 
 | Column | Meaning |
 |---|---|
 | `alert_id` | UUID |
-| `pipeline`, `dag_id`, `airflow_run_id`, `task_id`, `try_number` | The failure |
+| `pipeline`, `dag_id`, `airflow_run_id`, `task_id`, `try_number` | The failure. A whole-run failure records `(whole run)` and 0 |
 | `status` | `sending`, `sent`, `failed`, `disabled` |
 | `error_summary` | Redacted transport or configuration error |
 | `created_at`, `sent_at` | Timing |
