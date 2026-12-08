@@ -69,6 +69,17 @@ def context(run_id: str, task_id: str = "build_silver", error: BaseException | N
     }
 
 
+def dag_context(run_id: str, reason: str = "timed_out") -> dict:
+    """What Airflow 2.10 passes a DAG-level on_failure_callback: some task instance's context plus the reason. There is
+    no exception, and the task instance is not necessarily the one that hung."""
+    return {
+        "dag": SimpleNamespace(dag_id="transform_bronze_to_silver"),
+        "run_id": run_id,
+        "ti": SimpleNamespace(task_id="publish_silver", try_number=0),
+        "reason": reason,
+    }
+
+
 def connect_to(db):
     """A new connection to the test database per call, like warehouse_conn(). The db fixture has already checked the
     URL (and skipped without one); psycopg2's conn.dsn hides the password, so the URL is read again here."""
@@ -238,3 +249,50 @@ def test_the_check_command_sends_a_test_email(monkeypatch):
 
     assert alerts.main(["--send-test"]) == 0
     assert FakeSMTP.outbox[0]["Subject"] == "[SolNexus] Test alert: alert email works"
+
+
+# --- whole-run failures (SNX-80): a run that passes its dagrun_timeout fails without any task callback ---
+
+
+def test_a_timed_out_run_sends_one_email_that_names_the_whole_run(db, run_id):
+    status = send_failure_alert(
+        dag_context(run_id), runs.SILVER_PUBLISH, whole_run=True, environ=CONFIGURED, connect=connect_to(db),
+        smtp_factory=FakeSMTP,
+    )
+
+    assert status == "sent" and len(FakeSMTP.outbox) == 1
+    body = FakeSMTP.outbox[0].get_content()
+    assert "the whole run failed" in body and "time limit" in body
+    # The task instance in a DAG callback's context is arbitrary, so the email must not blame it.
+    assert "publish_silver" not in body
+    assert alert_rows(db, run_id) == [("sent", None, True)]
+
+
+def test_a_task_failure_then_the_run_failing_sends_one_email(db, run_id):
+    send_failure_alert(context(run_id), runs.SILVER_PUBLISH, environ=CONFIGURED, connect=connect_to(db), smtp_factory=FakeSMTP)
+    status = send_failure_alert(
+        dag_context(run_id, reason="task_failure"), runs.SILVER_PUBLISH, whole_run=True, environ=CONFIGURED,
+        connect=connect_to(db), smtp_factory=FakeSMTP,
+    )
+
+    assert status is None and len(FakeSMTP.outbox) == 1 and len(alert_rows(db, run_id)) == 1
+
+
+def test_the_dag_failure_callback_marks_the_run_failed_then_alerts(monkeypatch):
+    calls: list[tuple] = []
+    monkeypatch.setattr(
+        runs, "mark_run_failed", lambda conn, pipeline, dag_id, run_id, *, error_summary: calls.append(
+            ("mark", pipeline, dag_id, run_id, error_summary)
+        )
+    )
+    monkeypatch.setattr(
+        alerts, "send_failure_alert", lambda ctx, pipeline, *, whole_run: calls.append(("alert", pipeline, whole_run))
+    )
+    monkeypatch.setattr("solnexus_ingest.core.orchestration.warehouse_conn", lambda: SimpleNamespace(close=lambda: None))
+
+    runs.airflow_dag_failure_callback(runs.GOLD_PUBLISH)(dag_context("r1"))
+
+    assert calls == [
+        ("mark", runs.GOLD_PUBLISH, "transform_bronze_to_silver", "r1", "the run passed its time limit (dagrun_timeout)"),
+        ("alert", runs.GOLD_PUBLISH, True),
+    ]
