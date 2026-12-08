@@ -339,7 +339,7 @@ export const handlers = [
         .includes(body.status_code)
     )
       return validation("status_code", "Choose an open clinic status");
-    const leadId = `manual-${crypto.randomUUID()}`;
+    const leadId = crypto.randomUUID();
     const row: LeadRow = {
       lead_id: leadId,
       clinic_id: leadId,
