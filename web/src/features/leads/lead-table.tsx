@@ -2,7 +2,7 @@ import { Fragment, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, manilaDate } from "@/lib/format";
 import { STATUS_LABELS, type LeadRow } from "@/lib/api/types";
 import { SUGGESTED_ACTIONS } from "./follow-up";
 import {
@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/table";
 import { RowEditor } from "./row-editor";
 import { UrgencyBadge } from "./insight";
+import { AlertCircle, Mail, Pencil } from "lucide-react";
 
 /**
  * Links and buttons stay separate so keyboard navigation and editing never trigger each other.
@@ -33,21 +34,18 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
     );
   return (
     <div className="overflow-x-auto rounded-md border">
-      <Table className="min-w-[1100px] text-left text-sm">
+      {/* Fixed table layout lets long notes wrap inside five meaningful columns instead of forcing page-level scrolling. */}
+      <Table className="w-full table-fixed text-left text-sm">
         <TableHeader className="bg-muted">
           <TableRow>
             {[
-              "Clinic / contact",
-              "Status",
-              "Suggested topic",
-              "Next step",
-              "Next action",
-              "Next meeting",
-              "Last contact",
-              "Channel",
-              "Actions",
-            ].map((h) => (
-              <TableHead scope="col" key={h} className="p-3">
+              ["Clinic / contact", "w-[25%]"],
+              ["Status", "w-[15%]"],
+              ["Next", "w-[27%]"],
+              ["Last contact", "w-[18%]"],
+              ["Actions", "w-[15%]"],
+            ].map(([h, width]) => (
+              <TableHead scope="col" key={h} className={`p-3 ${width}`}>
                 {h}
               </TableHead>
             ))}
@@ -57,7 +55,7 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
           {rows.map((row) => (
             <Fragment key={row.lead_id}>
               <TableRow className="border-t align-top">
-                <TableCell className="p-3">
+                <TableCell className="p-3 break-words">
                   <Link
                     className="font-medium underline underline-offset-4"
                     to={`/leads/${row.lead_id}`}
@@ -76,8 +74,13 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                   {row.email && <div>{row.email}</div>}
                   {row.pending_projection && <small>Staff changes pending sync</small>}
                 </TableCell>
-                <TableCell className="p-3">
+                <TableCell className="p-3 break-words">
                   {row.status_code ? STATUS_LABELS[row.status_code] : "Unknown"}
+                  {row.latest_topic && (
+                    <div className="mt-1 text-muted-foreground" aria-label="Suggested topic">
+                      {row.latest_topic}
+                    </div>
+                  )}
                   {row.suggested_action && (
                     <div className="text-muted-foreground">
                       Suggested: {SUGGESTED_ACTIONS[row.suggested_action].label}
@@ -85,22 +88,47 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                   )}
                   <UrgencyBadge insight={row.insight} />
                 </TableCell>
-                <TableCell className="p-3">{row.latest_topic ?? "No suggested topic"}</TableCell>
-                <TableCell className="p-3">{row.next_step ?? "—"}</TableCell>
-                <TableCell className="p-3">{row.next_action_date ?? "Not scheduled"}</TableCell>
-                <TableCell className="p-3">
-                  {row.next_meeting_at ? formatDateTime(row.next_meeting_at) : "None booked"}
+                <TableCell className="p-3 break-words">
+                  <div>{row.next_step ?? "No next step"}</div>
+                  <div className="mt-1 font-mono text-xs">
+                    Follow up on: {row.next_action_date ?? "Not scheduled"}
+                  </div>
+                  <div className="mt-1 text-muted-foreground">
+                    {row.next_meeting_at
+                      ? formatDateTime(row.next_meeting_at)
+                      : "No meeting booked"}
+                  </div>
                 </TableCell>
-                <TableCell className="p-3">
+                <TableCell className="p-3 break-words">
                   {row.last_contact_at
                     ? new Date(row.last_contact_at).toLocaleString("en-PH", {
                         timeZone: "Asia/Manila",
                       })
                     : "No dated contact"}
+                  <div className="mt-1 text-muted-foreground">
+                    {row.channels?.length
+                      ? row.channels.map((channel) => {
+                          return (
+                            <span key={channel} className="mr-2 inline-flex items-center gap-1">
+                              <Mail aria-hidden="true" className="size-3.5" />
+                              {channel}
+                            </span>
+                          );
+                        })
+                      : "No channel recorded"}
+                    {row.status_code !== "closed" &&
+                      row.next_action_date &&
+                      row.next_action_date < manilaDate(new Date()) && (
+                        <span className="mt-1 flex items-center gap-1 text-destructive">
+                          <AlertCircle aria-hidden="true" className="size-3.5" />
+                          Overdue
+                        </span>
+                      )}
+                  </div>
                 </TableCell>
-                <TableCell className="p-3">{row.channels?.join(", ") || "—"}</TableCell>
-                <TableCell className="p-3">
-                  <Button variant="outline" onClick={() => setEditing(row.lead_id)}>
+                <TableCell className="p-3 break-words">
+                  <Button variant="outline" size="sm" onClick={() => setEditing(row.lead_id)}>
+                    <Pencil aria-hidden="true" />
                     Edit row
                   </Button>
                   {row.record_type === "inquiry" && row.next_action === "confirm_proposed_name" && (
@@ -140,7 +168,7 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
               </TableRow>
               {editing === row.lead_id && (
                 <TableRow>
-                  <TableCell colSpan={9}>
+                  <TableCell colSpan={5}>
                     <RowEditor row={row} close={() => setEditing(null)} />
                   </TableCell>
                 </TableRow>

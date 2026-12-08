@@ -1,5 +1,6 @@
 import { Link, Outlet, useNavigate } from "react-router";
 import { toast } from "sonner";
+import { ChartNoAxesCombined, ClipboardList, Stethoscope } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -26,26 +27,55 @@ export function AppShell() {
 
   return (
     <div className="flex min-h-svh flex-col">
-      <header className="border-b bg-muted/40">
+      <header className="border-b border-[#34334f] bg-[#24233c] text-white">
         {/* Wraps on narrow screens: with Leads and Analytics links the nav no longer fits a phone-width row. */}
-        <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:grid md:h-16 md:grid-cols-[1fr_auto_1fr] md:py-0">
-          <Link to="/" className="flex items-center gap-3 font-semibold">
-            <span aria-hidden className="size-7 rounded-sm bg-muted-foreground/30" />
+        <div className="mx-auto flex min-h-16 w-full flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:grid md:h-16 md:grid-cols-[1fr_auto_1fr] md:py-0 lg:px-10">
+          <Link to="/" className="flex items-center gap-3 font-semibold text-white">
+            <Stethoscope aria-hidden="true" className="size-5 text-[#f39a62]" />
             SolNexus
           </Link>
           <SyncStatus />
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button variant="ghost" size="sm" asChild>
-              <Link to="/">Leads</Link>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-white hover:bg-white/10 hover:text-white"
+              asChild
+            >
+              <Link to="/">
+                <ClipboardList aria-hidden="true" />
+                Leads
+              </Link>
             </Button>
-            <Button variant="ghost" size="sm" asChild>
-              <Link to="/analytics">Analytics</Link>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-white hover:bg-white/10 hover:text-white"
+              asChild
+            >
+              <Link to="/analytics">
+                <ChartNoAxesCombined aria-hidden="true" />
+                Analytics
+              </Link>
             </Button>
-            <Button variant="ghost" size="sm" asChild>
-              <Link to="/imports">Import workbook</Link>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-white hover:bg-white/10 hover:text-white"
+              asChild
+            >
+              <Link to="/imports">
+                <ClipboardList aria-hidden="true" />
+                Import workbook
+              </Link>
             </Button>
-            <span className="hidden text-sm text-muted-foreground sm:inline">{user?.email}</span>
-            <Button variant="ghost" size="sm" onClick={handleSignOut}>
+            <span className="hidden text-sm text-white/70 sm:inline">{user?.email}</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-white hover:bg-white/10 hover:text-white"
+              onClick={handleSignOut}
+            >
               Sign out
             </Button>
             <Avatar>
@@ -54,7 +84,7 @@ export function AppShell() {
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+      <main className="mx-auto w-full flex-1 px-4 py-8 sm:px-6 lg:px-10">
         <Outlet />
       </main>
     </div>

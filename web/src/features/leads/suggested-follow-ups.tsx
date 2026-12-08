@@ -1,5 +1,6 @@
 import { Fragment, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router";
+import { Mail } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,19 +53,19 @@ export function SuggestedFollowUps() {
         </p>
       )}
       {data.data && !data.error && rows.length > 0 && (
-        <div className="overflow-x-auto rounded-md border">
-          <Table className="min-w-[900px] text-left text-sm">
+        <div className="rounded-md border">
+          {/* Five grouped columns keep the suggestion evidence readable at laptop widths. */}
+          <Table className="w-full table-fixed text-left text-sm">
             <TableHeader className="bg-muted">
               <TableRow>
                 {[
-                  "Clinic / contact",
-                  "Suggestion",
-                  "Waiting on",
-                  "Next meeting",
-                  "Next action",
-                  "Actions",
-                ].map((h) => (
-                  <TableHead scope="col" key={h} className="p-3">
+                  ["Clinic / contact", "w-[24%]"],
+                  ["Suggestion", "w-[24%]"],
+                  ["Next", "w-[22%]"],
+                  ["Last contact", "w-[15%]"],
+                  ["Actions", "w-[15%]"],
+                ].map(([h, width]) => (
+                  <TableHead scope="col" key={h} className={`p-3 ${width}`}>
                     {h}
                   </TableHead>
                 ))}
@@ -78,7 +79,7 @@ export function SuggestedFollowUps() {
                 return (
                   <Fragment key={row.lead_id}>
                     <TableRow className="border-t align-top">
-                      <TableCell className="p-3">
+                      <TableCell className="p-3 break-words">
                         <Link
                           className="font-medium underline underline-offset-4"
                           to={`/leads/${row.lead_id}`}
@@ -92,20 +93,42 @@ export function SuggestedFollowUps() {
                         {row.contact_person && <div>{row.contact_person}</div>}
                         <UrgencyBadge insight={row.insight} />
                       </TableCell>
-                      <TableCell className="p-3">
+                      <TableCell className="p-3 break-words">
                         <div className="font-medium">{SUGGESTED_ACTIONS[action].label}</div>
                         <div className="text-muted-foreground">{SUGGESTED_ACTIONS[action].why}</div>
+                        <div className="mt-1 text-muted-foreground">
+                          {row.waiting_on ? WAITING_ON_LABELS[row.waiting_on] : "—"}
+                        </div>
                       </TableCell>
-                      <TableCell className="p-3">
-                        {row.waiting_on ? WAITING_ON_LABELS[row.waiting_on] : "—"}
+                      <TableCell className="p-3 break-words">
+                        <div>{row.next_step ?? "No next step"}</div>
+                        <div className="mt-1 font-mono text-xs">
+                          Follow up on: {row.next_action_date ?? "Not scheduled"}
+                        </div>
+                        <div className="mt-1 text-muted-foreground">
+                          {row.next_meeting_at
+                            ? formatDateTime(row.next_meeting_at)
+                            : "No meeting booked"}
+                        </div>
                       </TableCell>
-                      <TableCell className="p-3">
-                        {row.next_meeting_at ? formatDateTime(row.next_meeting_at) : "None booked"}
+                      <TableCell className="p-3 break-words">
+                        {row.last_contact_at
+                          ? new Date(row.last_contact_at).toLocaleString("en-PH", {
+                              timeZone: "Asia/Manila",
+                            })
+                          : "No dated contact"}
+                        <div className="mt-1 text-muted-foreground">
+                          {row.channels?.length
+                            ? row.channels.map((channel) => (
+                                <span key={channel} className="mr-2 inline-flex items-center gap-1">
+                                  <Mail aria-hidden="true" className="size-3.5" />
+                                  {channel}
+                                </span>
+                              ))
+                            : "No channel recorded"}
+                        </div>
                       </TableCell>
-                      <TableCell className="p-3">
-                        {row.next_action_date ?? "Not scheduled"}
-                      </TableCell>
-                      <TableCell className="p-3">
+                      <TableCell className="p-3 break-words">
                         <Button
                           variant="outline"
                           aria-label={`Accept suggestion for ${name}`}
@@ -117,7 +140,7 @@ export function SuggestedFollowUps() {
                     </TableRow>
                     {accepting === row.lead_id && (
                       <TableRow>
-                        <TableCell colSpan={6}>
+                        <TableCell colSpan={5}>
                           <AcceptSuggestion
                             row={row}
                             name={name}
@@ -193,7 +216,7 @@ function AcceptSuggestion({ row, name, close }: { row: LeadRow; name: string; cl
           ]}
         />
         <label className="grid gap-1 text-sm">
-          Next-action date
+          Follow up on
           <Input
             type="date"
             className="rounded border bg-background p-2"

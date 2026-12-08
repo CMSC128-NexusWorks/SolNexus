@@ -10,6 +10,7 @@ import { LeadTable } from "./lead-table";
 import { DownloadLeadsButton } from "./download-leads-button";
 import { SuggestedFollowUps } from "./suggested-follow-ups";
 import type { ReactNode } from "react";
+import { Search } from "lucide-react";
 
 /** Independent cursors keep search from hiding urgent work in the other tables. */
 function LeadSection({
@@ -94,7 +95,10 @@ export function DashboardPage() {
       <LeadSection title="Needs clinic name" mode="needs-name" />
       <div className="grid gap-3 rounded border p-4 sm:grid-cols-3">
         <label className="grid gap-1 text-sm">
-          Search clinic or contact
+          <span className="flex items-center gap-2">
+            <Search aria-hidden="true" className="size-4" />
+            Search clinic or contact
+          </span>
           <Input
             className="rounded border p-2"
             type="search"

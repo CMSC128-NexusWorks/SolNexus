@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -40,47 +41,47 @@
   --color-foreground: var(--foreground);
   --color-background: var(--background);
   --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
+  --radius-md: var(--radius);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-xl: var(--radius);
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --background: #fbf8f2;
+  --foreground: #24233c;
+  --card: #fffdf9;
+  --card-foreground: #24233c;
+  --popover: #fffdf9;
+  --popover-foreground: #24233c;
+  --primary: #e87838;
+  --primary-foreground: #fffdf9;
+  --secondary: #f0ece4;
+  --secondary-foreground: #24233c;
+  --muted: #f2eee7;
+  --muted-foreground: #6f6d79;
+  --accent: #f8e8dc;
+  --accent-foreground: #713710;
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --border: #e6e0d6;
+  --input: #d9d2c8;
+  --ring: #e87838;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --radius: 0.5rem;
+  --sidebar: #fffdf9;
+  --sidebar-foreground: #24233c;
+  --sidebar-primary: #e87838;
+  --sidebar-primary-foreground: #fffdf9;
+  --sidebar-accent: #f8e8dc;
+  --sidebar-accent-foreground: #713710;
+  --sidebar-border: #e6e0d6;
+  --sidebar-ring: #e87838;
 
   /* Analytics charts (dataviz reference palette, validated with the dataviz skill's validate_palette.js: the first three
      categorical slots pass every check; slots 2-3 are under 3:1 on white, so every chart carries visible labels and a
@@ -100,6 +101,11 @@
   --viz-seq-3: #338ced;
   --viz-seq-4: #1b64be;
   --viz-seq-5: #0e3d7e;
+}
+
+/* Geist Mono distinguishes dates and operational metadata from clinic names without adding another font dependency. */
+:root {
+  --font-mono: "Geist Mono Variable", "SFMono-Regular", Consolas, monospace;
 }
 
 .dark {

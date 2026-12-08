@@ -20,7 +20,8 @@ const fields = {
   contact_person: "Contact person",
   contact_number: "Contact number",
   email: "Email",
-  next_action_date: "Next-action date",
+  // The form uses staff-facing language while keeping the API field name unchanged.
+  next_action_date: "Follow up on",
   next_step: "Next step",
   calling_notes: "Notes",
   person_spoken_to: "Person spoken to",
