@@ -10,6 +10,7 @@ import pytest
 from solnexus_ingest.core.runs import (
     ERROR_SUMMARY_MAX,
     GMAIL_INGEST,
+    mark_run_failed,
     mark_running,
     mark_succeeded,
     mark_unfinished,
@@ -168,3 +169,31 @@ def test_a_succeeded_silver_publication_must_carry_its_snapshot_time(db):
     with pytest.raises(psycopg2.errors.CheckViolation):
         mark_succeeded(db, "silver_publish", rid, {}, attempt=1)
     db.rollback()
+
+
+# --- whole-run failures (SNX-80) ---
+
+
+def test_a_run_that_passes_its_time_limit_is_marked_failed(db, run_id):
+    mark_running(db, GMAIL_INGEST, DAG, run_id, attempt=1)
+    mark_run_failed(db, GMAIL_INGEST, DAG, run_id, error_summary="the run passed its time limit (dagrun_timeout)")
+
+    assert run_row(db, run_id)[:3] == ("failed", 1, True)
+    assert run_row(db, run_id)[4] == "the run passed its time limit (dagrun_timeout)"
+
+
+def test_the_run_failing_keeps_the_failed_tasks_own_summary(db, run_id):
+    mark_running(db, GMAIL_INGEST, DAG, run_id, attempt=3)
+    mark_unfinished(db, GMAIL_INGEST, DAG, run_id, attempt=3, will_retry=False, error=RuntimeError("Gmail quota"))
+    mark_run_failed(db, GMAIL_INGEST, DAG, run_id, error_summary="a task failed")
+
+    assert run_row(db, run_id)[4] == "RuntimeError: Gmail quota"
+
+
+def test_the_run_failing_never_moves_a_succeeded_run_back(db, run_id):
+    mark_running(db, GMAIL_INGEST, DAG, run_id, attempt=1)
+    mark_succeeded(db, GMAIL_INGEST, run_id, {"inserted": 1}, attempt=1)
+    db.commit()
+    mark_run_failed(db, GMAIL_INGEST, DAG, run_id, error_summary="a task failed")
+
+    assert run_row(db, run_id)[0] == "succeeded"

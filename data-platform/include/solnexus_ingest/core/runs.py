@@ -150,6 +150,72 @@ def mark_unfinished(
     conn.commit()
 
 
+# Why a whole DAG run failed, from the `reason` Airflow 2.10 puts in a DAG-level callback's context. Fixed wording, no
+# record values: it reaches the dashboard and the alert email.
+DAG_RUN_FAILURE_REASONS = {
+    "timed_out": "the run passed its time limit (dagrun_timeout)",
+    "task_failure": "a task failed",
+}
+
+
+def dag_run_failure_summary(reason: str | None) -> str:
+    """The safe error summary for a whole-run failure."""
+    return DAG_RUN_FAILURE_REASONS.get(reason or "", "the run failed")
+
+
+def mark_run_failed(conn: Connection, pipeline: str, dag_id: str, airflow_run_id: str, *, error_summary: str) -> None:
+    """Mark the whole run 'failed' (SNX-80), e.g. after dagrun_timeout, when no task callback has. Commits.
+
+    Leaves a 'succeeded' row (see the module docstring) and a 'failed' one: a task that failed first already wrote
+    the more useful summary. The attempt is kept, or 1 for a run that never wrote a row.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO app.pipeline_runs (pipeline, dag_id, airflow_run_id, status, finished_at, error_summary)
+            VALUES (%s, %s, %s, 'failed', now(), %s)
+            ON CONFLICT (pipeline, airflow_run_id) DO UPDATE
+               SET status = 'failed', finished_at = EXCLUDED.finished_at, error_summary = EXCLUDED.error_summary
+             WHERE app.pipeline_runs.status NOT IN ('succeeded', 'failed')
+            """,
+            (pipeline, dag_id, airflow_run_id, error_summary),
+        )
+    conn.commit()
+
+
+def airflow_dag_failure_callback(pipeline: str) -> Callable[[dict], None]:
+    """The DAG-level on_failure_callback (SNX-80): mark the run failed and send its one alert.
+
+    Needed for a run that fails with no task failing, which today means dagrun_timeout: a task hung inside a blocking
+    call never reaches its own execution_timeout, so no task callback runs, the run shows 'running' forever and, with
+    max_active_runs=1, every later run waits behind it. When a task did fail first, this changes nothing: its row is
+    already 'failed' and the alert claim for the run is already taken. Never raises, like the task callbacks.
+    """
+
+    def on_dag_failure(context: dict) -> None:
+        try:
+            from solnexus_ingest.core.orchestration import warehouse_conn
+
+            conn = warehouse_conn()
+            try:
+                mark_run_failed(
+                    conn,
+                    pipeline,
+                    context["dag"].dag_id,
+                    context["run_id"],
+                    error_summary=dag_run_failure_summary(context.get("reason")),
+                )
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001 - see docstring
+            log.exception("could not record the %s run as failed", pipeline)
+        from solnexus_ingest.core.alerts import send_failure_alert
+
+        send_failure_alert(context, pipeline, whole_run=True)
+
+    return on_dag_failure
+
+
 def airflow_failure_callbacks(pipeline: str) -> dict[str, Callable[[dict], None]]:
     """on_retry_callback / on_failure_callback task arguments that record the run's state.
 

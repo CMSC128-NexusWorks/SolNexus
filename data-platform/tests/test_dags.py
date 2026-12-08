@@ -1,5 +1,6 @@
 """DAG integrity: every DAG file imports cleanly and keeps its schedule and safety settings."""
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,31 @@ def test_dags_import_without_errors(dagbag):
         "transform_silver_to_gold",
         "enrich_conversations",
     }
+
+
+def worst_case(task) -> timedelta:
+    """Longest a task can take with every retry used: each try runs to its execution_timeout, then waits its delay.
+
+    With exponential backoff Airflow waits retry_delay * 2**n plus a jitter of up to that much again, so the bound
+    used here is twice the base backoff.
+    """
+    delays = [
+        task.retry_delay * (2 ** (attempt + 1) if task.retry_exponential_backoff else 1)
+        for attempt in range(task.retries)
+    ]
+    if task.max_retry_delay:
+        delays = [min(delay, task.max_retry_delay) for delay in delays]
+    return task.execution_timeout * (task.retries + 1) + sum(delays, timedelta())
+
+
+def test_every_dag_fails_and_alerts_a_stuck_run_but_never_a_slow_healthy_one(dagbag):
+    # SNX-80: a hung task never fails on its own, so no task callback alerts and max_active_runs=1 blocks every later
+    # run. dagrun_timeout ends such a run; its on_failure_callback marks it failed and sends the alert.
+    for dag in dagbag.dags.values():
+        assert dag.on_failure_callback, dag.dag_id
+        assert dag.dagrun_timeout, dag.dag_id
+        # The tasks run one after another, so the slowest healthy run is the sum of their worst cases.
+        assert dag.dagrun_timeout > sum((worst_case(task) for task in dag.tasks), timedelta()), dag.dag_id
 
 
 def test_ingest_email_runs_hourly_one_at_a_time(dagbag):

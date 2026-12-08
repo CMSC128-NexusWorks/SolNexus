@@ -23,7 +23,12 @@ from solnexus_ingest.enrichment.select_threads import (
     build_thread,
     strip_quoted_reply,
 )
-from solnexus_ingest.enrichment.settings import EnrichmentSettings, EnrichmentSettingsError
+from solnexus_ingest.enrichment.settings import (
+    EnrichmentSettings,
+    EnrichmentSettingsError,
+    build_extractor,
+    require_synthetic_database,
+)
 
 T0 = datetime(2026, 11, 2, 1, 0, tzinfo=timezone.utc)
 
@@ -66,6 +71,41 @@ def test_gemini_refuses_to_start_unless_the_data_is_declared_synthetic():
         EnrichmentSettings.from_environ({"GEMINI_API_KEY": "test-key-value"})
 
     assert "LLM_SYNTHETIC_DATA_ONLY must be true" in str(caught.value)
+
+
+def synthetic_gemini(synthetic_data_only: bool = True) -> EnrichmentSettings:
+    """Settings built directly, skipping from_environ, as a caller that bypasses the environment check would."""
+    return EnrichmentSettings(
+        provider="gemini",
+        api_key="test-key-value",
+        model="test-model",
+        synthetic_data_only=synthetic_data_only,
+        requests_per_minute=8,
+        max_threads_per_run=10,
+    )
+
+
+def test_the_gemini_extractor_is_never_built_unless_the_data_is_declared_synthetic():
+    # from_environ is not the only way in: settings built by hand must meet the same rule.
+    with pytest.raises(EnrichmentSettingsError) as caught:
+        build_extractor(synthetic_gemini(synthetic_data_only=False))
+
+    assert "LLM_SYNTHETIC_DATA_ONLY must be true" in str(caught.value)
+
+
+@pytest.mark.parametrize("database", ["solnexus_demo", "solnexus_mock"])
+def test_gemini_enriches_the_synthetic_demo_and_mock_databases(database):
+    require_synthetic_database(synthetic_gemini(), database)
+
+
+@pytest.mark.parametrize("database", ["solnexus", "soltech_live", ""])
+def test_gemini_refuses_any_other_database_even_when_the_flag_says_synthetic(database):
+    # The second, independent check (SNX-78): one wrong .env line must not send real mail to the free tier.
+    with pytest.raises(EnrichmentSettingsError) as caught:
+        require_synthetic_database(synthetic_gemini(), database)
+
+    assert repr(database) in str(caught.value)
+    assert "solnexus_demo" in str(caught.value) and "solnexus_mock" in str(caught.value)
 
 
 def test_every_settings_problem_is_reported_at_once():

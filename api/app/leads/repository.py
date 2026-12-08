@@ -59,8 +59,9 @@ SNAPSHOT_SIGNALS = "s.intent, s.waiting_on, s.suggested_action"
 SNAPSHOT_INSIGHT = "s.ai_summary, s.ai_urgency, s.ai_intent, s.ai_insight, s.ai_parser_version, s.ai_generated_at"
 INSIGHT_COLUMNS = ("ai_summary", "ai_urgency", "ai_intent", "ai_insight", "ai_parser_version", "ai_generated_at")
 # The suggested actions in their rule order (lead-follow-up-v1.md), as one-character keys for keyset paging.
-SUGGESTED_ACTION_RANK = """(CASE suggested_action WHEN 'demo_upcoming' THEN '1' WHEN 'demo_follow_up' THEN '2'
- WHEN 'reply_owed' THEN '3' WHEN 'suggest_close' THEN '4' WHEN 'prospect_quiet' THEN '5' END)"""
+SUGGESTED_ACTION_RANK = """(CASE suggested_action WHEN 'demo_upcoming' THEN '1' WHEN 'demo_cancelled' THEN '2'
+ WHEN 'demo_follow_up' THEN '3' WHEN 'reply_owed' THEN '4' WHEN 'suggest_close' THEN '5' WHEN 'prospect_quiet' THEN '6'
+ END)"""
 
 
 def effective_sql():

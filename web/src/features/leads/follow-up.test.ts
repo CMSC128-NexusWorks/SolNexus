@@ -32,6 +32,7 @@ describe("accepting a suggested follow-up", () => {
   });
 
   it.each([
+    ["demo_cancelled", { status_code: "follow_up_needed", next_action_date: "2026-12-02" }],
     ["demo_follow_up", { status_code: "follow_up_needed", next_action_date: "2026-12-02" }],
     ["prospect_quiet", { status_code: "follow_up_needed", next_action_date: "2026-12-02" }],
     ["reply_owed", { next_action_date: "2026-12-02" }],

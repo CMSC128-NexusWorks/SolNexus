@@ -6,7 +6,9 @@ milliseconds, HttpRetryOptions.attempts, GenerateContentConfig(system_instructio
 response_schema, temperature, max_output_tokens), response.parsed / prompt_feedback.block_reason /
 candidates[0].finish_reason / usage_metadata / model_version, and errors.APIError(.code, .status, .details).
 
-Free tier only, synthetic data only: settings.py refuses to build this adapter unless LLM_SYNTHETIC_DATA_ONLY=true.
+Free tier only, synthetic data only. settings.py enforces it: EnrichmentSettings.from_environ and build_extractor
+refuse Gemini unless LLM_SYNTHETIC_DATA_ONLY=true, and the DAG calls require_synthetic_database before sending anything,
+so the warehouse must also be the demo or mock database.
 
 Status mapping (storage contract):
 - blocked prompt, or a safety/recitation stop  -> refused

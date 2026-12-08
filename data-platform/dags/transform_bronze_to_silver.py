@@ -31,7 +31,11 @@ from solnexus_ingest.core.orchestration import (
     SILVER_PUBLISHED,
     warehouse_conn,
 )
-from solnexus_ingest.core.runs import SILVER_PUBLISH, airflow_failure_callbacks
+from solnexus_ingest.core.runs import (
+    SILVER_PUBLISH,
+    airflow_dag_failure_callback,
+    airflow_failure_callbacks,
+)
 
 DBT_PROJECT_DIR = os.environ.get("DBT_PROJECT_DIR") or "/opt/airflow/dbt"
 # Offset from ingest_email's :00, so the fallback does not start next to a dataset-triggered run.
@@ -54,6 +58,11 @@ callbacks = airflow_failure_callbacks(SILVER_PUBLISH)
     catchup=False,
     # Two runs would build into and swap the same staging schema. Later triggers queue instead.
     max_active_runs=1,
+    # SNX-80: a task hung in a blocking call never fails, so a stuck run would block every later one with no alert.
+    # The limit sits above the worst case with every retry used (its slowest healthy run is about 2¼ h, checked in
+    # tests/test_dags.py), so it only ends a stuck run. The callback then marks the run failed and sends one alert.
+    dagrun_timeout=timedelta(hours=3),
+    on_failure_callback=airflow_dag_failure_callback(SILVER_PUBLISH),
     default_args={
         # For transient failures (database restart, lock timeout during the swap). A failed dbt test
         # fails at once instead (see build_silver), because rebuilding the same data cannot fix it.

@@ -1,6 +1,7 @@
 import { apiDownload, apiFetch } from "./client";
 import type {
   ClinicMatchesPage,
+  ClosedInquiry,
   LostReason,
   HistoryPage,
   LeadRow,
@@ -59,17 +60,6 @@ export const updateLead = (row: LeadRow, changes: RowChanges, reason: string) =>
     method: "PATCH",
     body: { ...changes, version: row.version, reason },
   });
-/** What closing an inquiry returns: it has left the open lists, so there is no lead row to show. */
-export interface ClosedInquiry {
-  lead_id: string;
-  record_type: "inquiry";
-  version: number;
-  state: "closed";
-  status_code: "closed";
-  close_outcome: "lost";
-  lost_reason: LostReason;
-  closed_at: string;
-}
 /** Close an open inquiry as lost without naming its clinic (gold-analytics-v1.md); PATCH cannot close an inquiry. */
 export const closeInquiry = (row: LeadRow, lostReason: LostReason, reason: string) =>
   apiFetch<ClosedInquiry>(`/inquiries/${row.lead_id}/close`, {

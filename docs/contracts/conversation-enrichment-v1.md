@@ -15,9 +15,10 @@ gold can count the most common objections ("why we lose deals").
 
 - **Now: Google Gemini API, free tier.** It costs nothing while the team builds and demonstrates the system.
 - **Synthetic data only.** Google may use free-tier inputs to improve its products, so free-tier Gemini must never
-  receive SolTech's real client conversations. The pipeline refuses to start the Gemini extractor unless
-  `LLM_SYNTHETIC_DATA_ONLY=true`, an explicit statement that the database holds synthetic data only (the demo and mock
-  stacks).
+  receive SolTech's real client conversations. Two independent checks must both pass before anything is sent:
+  `LLM_SYNTHETIC_DATA_ONLY=true`, an explicit statement that the database holds synthetic data only, and a warehouse
+  database named `solnexus_demo` or `solnexus_mock` (the demo and mock stacks; SNX-78). Either one failing fails the
+  run with the reason; retrying cannot fix it.
 - **Later: Claude**, when SolTech uses the system with real conversations. See [Switching to Claude](#switching-to-claude).
 
 The provider sits behind one interface (`ConversationExtractor`), so switching is a new adapter plus a setting. The
