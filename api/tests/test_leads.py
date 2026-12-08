@@ -423,3 +423,74 @@ def test_bounded_replay_resumes_and_preserves_conflicting_evidence(db, signed_in
         ).scalar()
         == 109
     )
+
+
+# --- POST /api/v1/clinics (SNX-48) ---
+
+
+def test_manual_clinic_is_created_audited_and_listed(db, signed_in, staff):
+    response = signed_in.post(
+        "/api/v1/clinics",
+        json={
+            "clinic_name": "  Synthetic Outbound Clinic  ",
+            "email": "outbound@example.test",
+            "status_code": "contacted",
+            "next_action_date": "2026-12-10",
+            "discovery_source": "Referral",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    row = response.json()
+    assert row["record_type"] == "clinic" and row["version"] == 1
+    assert row["clinic_name"] == "Synthetic Outbound Clinic"
+    assert row["discovery_source"] == "Referral"
+    clinic_id = row["lead_id"]
+    origin, created_by = db.execute(
+        text("SELECT origin, created_by FROM app.clinics WHERE clinic_id=:id"), {"id": clinic_id}
+    ).one()
+    assert origin == "manual" and str(created_by) == staff["user_id"]
+    # One field event per value given (name, email, status, date, source) and one status event.
+    assert (
+        db.execute(
+            text("SELECT count(*) FROM app.clinic_field_events WHERE clinic_id=:id AND changed_by=:actor"),
+            {"id": clinic_id, "actor": staff["user_id"]},
+        ).scalar()
+        == 5
+    )
+    assert (
+        db.execute(
+            text("SELECT count(*) FROM app.clinic_status_events WHERE clinic_id=:id"), {"id": clinic_id}
+        ).scalar()
+        == 1
+    )
+    listed = signed_in.get("/api/v1/leads", params={"q": "Synthetic Outbound"}).json()["items"]
+    assert clinic_id in {item["lead_id"] for item in listed}
+
+
+def test_manual_clinic_rejects_invalid_input_field_by_field(db, signed_in):
+    for body, field in [
+        ({}, "clinic_name"),
+        ({"clinic_name": "   "}, "clinic_name"),
+        ({"clinic_name": "Synthetic Clinic", "email": "not-an-email"}, "email"),
+        ({"clinic_name": "Synthetic Clinic", "status_code": "closed"}, "status_code"),
+        ({"clinic_name": "Synthetic Clinic", "next_action_date": "tomorrow"}, "next_action_date"),
+    ]:
+        response = signed_in.post("/api/v1/clinics", json=body)
+        assert response.status_code == 422, body
+        assert field in {detail["field"] for detail in response.json()["error"]["details"]}, body
+    assert (
+        signed_in.post(
+            "/api/v1/clinics", json={"clinic_name": "Synthetic Clinic", "raw_payload": "x"}
+        ).status_code
+        == 422
+    )
+    assert (
+        db.execute(text("SELECT count(*) FROM app.clinics WHERE clinic_name LIKE 'Synthetic Clinic%'"))
+        .scalar()
+        == 0
+    )
+
+
+def test_manual_clinic_requires_a_signed_in_staff_member(client):
+    assert client.post("/api/v1/clinics", json={"clinic_name": "Synthetic Clinic"}).status_code == 401
