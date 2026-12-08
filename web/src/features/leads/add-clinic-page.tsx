@@ -80,42 +80,97 @@ export function AddClinicPage() {
         <p className="text-sm text-muted-foreground">Outbound lead</p>
         <h1 className="text-3xl font-semibold">Add clinic</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Add a clinic before a conversation arrives. Later messages are linked only after staff confirm the source identity.
+          Add a clinic before a conversation arrives. Later messages are linked only after staff
+          confirm the source identity.
         </p>
       </header>
-      <form aria-label="Add clinic" noValidate onSubmit={submit} className="grid gap-5 rounded-lg border p-5">
+      <form
+        aria-label="Add clinic"
+        noValidate
+        onSubmit={submit}
+        className="grid gap-5 rounded-lg border p-5"
+      >
         <div className="grid gap-1 text-sm">
-          <Label htmlFor="clinic_name">Clinic name <span aria-hidden="true">*</span></Label>
-          <Input id="clinic_name" name="clinic_name" maxLength={300} required value={values.clinic_name}
-            aria-invalid={Boolean(errors.clinic_name)} aria-describedby={errors.clinic_name ? "clinic_name-error" : undefined}
-            onChange={(event) => field("clinic_name", event.target.value)} />
-          {errors.clinic_name && <p id="clinic_name-error" role="alert" className="text-destructive">{errors.clinic_name}</p>}
+          <Label htmlFor="clinic_name">
+            Clinic name <span aria-hidden="true">*</span>
+          </Label>
+          <Input
+            id="clinic_name"
+            name="clinic_name"
+            maxLength={300}
+            required
+            value={values.clinic_name}
+            aria-invalid={Boolean(errors.clinic_name)}
+            aria-describedby={errors.clinic_name ? "clinic_name-error" : undefined}
+            onChange={(event) => field("clinic_name", event.target.value)}
+          />
+          {errors.clinic_name && (
+            <p id="clinic_name-error" role="alert" className="text-destructive">
+              {errors.clinic_name}
+            </p>
+          )}
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           {(["contact_person", "contact_number", "email"] as const).map((name) => (
             <div key={name} className="grid gap-1 text-sm">
-              <Label htmlFor={name}>{name === "contact_person" ? "Contact person" : name === "contact_number" ? "Contact number" : "Email address"}</Label>
-              <Input id={name} name={name} type={name === "email" ? "email" : "text"} maxLength={4000}
-                value={values[name]} aria-invalid={Boolean(errors[name])}
-                onChange={(event) => field(name, event.target.value)} />
-              {errors[name] && <p role="alert" className="text-destructive">{errors[name]}</p>}
+              <Label htmlFor={name}>
+                {name === "contact_person"
+                  ? "Contact person"
+                  : name === "contact_number"
+                    ? "Contact number"
+                    : "Email address"}
+              </Label>
+              <Input
+                id={name}
+                name={name}
+                type={name === "email" ? "email" : "text"}
+                maxLength={4000}
+                value={values[name]}
+                aria-invalid={Boolean(errors[name])}
+                onChange={(event) => field(name, event.target.value)}
+              />
+              {errors[name] && (
+                <p role="alert" className="text-destructive">
+                  {errors[name]}
+                </p>
+              )}
             </div>
           ))}
-          <FieldSelect label="Status" value={values.status_code} onChange={(value) => field("status_code", value)}
-            options={[{ value: "", label: "Unknown" }, ...editableStatuses.map(([value, label]) => ({ value, label }))]} />
+          <FieldSelect
+            label="Status"
+            value={values.status_code}
+            onChange={(value) => field("status_code", value)}
+            options={[
+              { value: "", label: "Unknown" },
+              ...editableStatuses.map(([value, label]) => ({ value, label })),
+            ]}
+          />
           <div className="grid gap-1 text-sm">
             <Label htmlFor="next_action_date">Next action date</Label>
-            <Input id="next_action_date" name="next_action_date" type="date" value={values.next_action_date}
-              onChange={(event) => field("next_action_date", event.target.value)} />
+            <Input
+              id="next_action_date"
+              name="next_action_date"
+              type="date"
+              value={values.next_action_date}
+              onChange={(event) => field("next_action_date", event.target.value)}
+            />
           </div>
           <div className="grid gap-1 text-sm sm:col-span-2">
             <Label htmlFor="discovery_source">How did you find this clinic?</Label>
-            <Input id="discovery_source" name="discovery_source" maxLength={300} value={values.discovery_source}
-              onChange={(event) => field("discovery_source", event.target.value)} placeholder="Referral, event, website…" />
+            <Input
+              id="discovery_source"
+              name="discovery_source"
+              maxLength={300}
+              value={values.discovery_source}
+              onChange={(event) => field("discovery_source", event.target.value)}
+              placeholder="Referral, event, website…"
+            />
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" asChild><Link to="/">Cancel</Link></Button>
+          <Button type="button" variant="outline" asChild>
+            <Link to="/">Cancel</Link>
+          </Button>
           <Button type="submit" disabled={mutation.isPending}>
             {mutation.isPending ? "Adding…" : "Add clinic"}
           </Button>

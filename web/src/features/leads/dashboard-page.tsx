@@ -87,7 +87,9 @@ export function DashboardPage() {
           {new Date().toLocaleDateString("en-PH", { timeZone: "Asia/Manila", dateStyle: "full" })}
         </p>
         <h1 className="text-3xl font-semibold">Clinics to call today</h1>
-        <Button asChild className="mt-3"><Link to="/leads/new">Add clinic</Link></Button>
+        <Button asChild className="mt-3">
+          <Link to="/leads/new">Add clinic</Link>
+        </Button>
       </header>
       <PipelineWarning />
       <LeadSection title="Due today" mode="due" />

@@ -332,7 +332,12 @@ export const handlers = [
     if (!body.clinic_name?.trim()) return validation("clinic_name", "Clinic name is required");
     if (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email))
       return validation("email", "Enter a valid email address");
-    if (body.status_code && !("contacted proposal_sent awaiting_demo follow_up_needed".split(" ").includes(body.status_code)))
+    if (
+      body.status_code &&
+      !"contacted proposal_sent awaiting_demo follow_up_needed"
+        .split(" ")
+        .includes(body.status_code)
+    )
       return validation("status_code", "Choose an open clinic status");
     const leadId = `manual-${crypto.randomUUID()}`;
     const row: LeadRow = {
