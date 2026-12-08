@@ -35,6 +35,8 @@ export function RowEditor({ row, close }: { row: LeadRow; close: () => void }) {
   const refresh = useRefreshLeads();
   const [draft, setDraft] = useState<RowChanges>({});
   const [reason, setReason] = useState("");
+  // Close-outcome problems are shown only after a save attempt, then recomputed live so choosing a value clears them.
+  const [triedToSave, setTriedToSave] = useState(false);
   const mutation = useLeadUpdate(row, close);
   const error = mutation.error;
   // Closing records an outcome (gold-analytics-v1.md, D3): won or lost, and why it was lost. An inquiry can only be
@@ -55,8 +57,29 @@ export function RowEditor({ row, close }: { row: LeadRow; close: () => void }) {
     }
     setDraft(next);
   }
+  // The same close rules the API applies (writes.apply_close_rules), checked before sending, because the form is
+  // noValidate and a select's `required` alone never blocks it. Without this an unanswered "Lost reason" on an inquiry
+  // used to fall back to "no response": an invented reason that then counted in the analytics. The rules apply only
+  // when the draft closes the lead or touches its outcome, so a legacy closed clinic (no outcome) stays editable.
+  const closesNow = draft.status_code === "closed" && row.status_code !== "closed";
+  const touchesOutcome = "close_outcome" in draft || "lost_reason" in draft;
+  const closeIssues: Partial<Record<"close_outcome" | "lost_reason", string>> = {};
+  if (closing && (closesNow || touchesOutcome)) {
+    if (!outcome) closeIssues.close_outcome = "Choose won or lost";
+    else if (outcome === "lost" && !draftValue("lost_reason"))
+      closeIssues.lost_reason = "Choose why the lead was lost";
+  }
+  const apiIssue = (field: string) => {
+    const issue =
+      error instanceof ApiError ? error.details.find((d) => d.field === field) : undefined;
+    return issue && (issue.reason ?? issue.message);
+  };
+  const fieldError = (field: "close_outcome" | "lost_reason") =>
+    (triedToSave ? closeIssues[field] : undefined) ?? apiIssue(field);
   function submit(e: FormEvent) {
     e.preventDefault();
+    setTriedToSave(true);
+    if (Object.keys(closeIssues).length > 0) return;
     mutation.mutate({ changes: draft, reason });
   }
   return (
@@ -127,6 +150,7 @@ export function RowEditor({ row, close }: { row: LeadRow; close: () => void }) {
           <FieldSelect
             label="Outcome"
             required
+            error={fieldError("close_outcome")}
             value={outcome ?? ""}
             onChange={(value) => {
               const next: RowChanges = {
@@ -151,6 +175,7 @@ export function RowEditor({ row, close }: { row: LeadRow; close: () => void }) {
           <FieldSelect
             label="Lost reason"
             required
+            error={fieldError("lost_reason")}
             value={(draftValue("lost_reason") as LostReason | null | undefined) ?? ""}
             onChange={(value) =>
               setDraft({ ...draft, lost_reason: (value || null) as LostReason | null })

@@ -117,7 +117,10 @@ export function useLeadUpdate(row: LeadRow, onSaved: () => void) {
       // An inquiry is closed as lost through POST /inquiries/{id}/close (gold-analytics-v1.md); other edits in the
       // same draft are dropped because a closed inquiry leaves every open list.
       if (closesInquiry(row, changes)) {
-        await closeInquiry(row, changes.lost_reason ?? "no_response", reason);
+        // Never default the reason: a reason nobody chose would be counted as real in the lost-reason analytics. The
+        // row editor blocks a close without one; this guards any other caller.
+        if (!changes.lost_reason) throw new Error("Choose why the inquiry was lost");
+        await closeInquiry(row, changes.lost_reason, reason);
         return;
       }
       await updateLead(row, changes, reason);

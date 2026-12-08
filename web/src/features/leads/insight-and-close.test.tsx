@@ -91,6 +91,57 @@ describe("closing a clinic records an outcome (D3)", () => {
     expect(within(form).queryByRole("combobox", { name: "Outcome" })).toBeNull();
   });
 
+  it("does not close a clinic until won or lost is chosen", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      http.patch("*/api/v1/clinics/:id", async ({ request }) => {
+        sent.push(await request.clone().json());
+      }),
+    );
+    renderApp("/?q=Harborview");
+    const all = await screen.findByRole("region", { name: "All leads" });
+    await userEvent.click(await within(all).findByRole("button", { name: "Edit row" }));
+    const form = screen.getByRole("form", { name: "Edit Harborview Clinic" });
+
+    await choose(form, "Status", "Closed");
+    await userEvent.click(within(form).getByRole("button", { name: "Save row" }));
+
+    // The message is tied to the select (aria-describedby), not only shown near it.
+    const outcome = within(form).getByRole("combobox", { name: "Outcome" });
+    expect(outcome).toHaveAccessibleDescription("Choose won or lost");
+    expect(outcome).toHaveAttribute("aria-invalid", "true");
+    expect(sent).toEqual([]);
+  });
+
+  it("never invents a lost reason when an inquiry is closed without one", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      http.post("*/api/v1/inquiries/:id/close", async ({ request }) => {
+        sent.push(await request.clone().json());
+      }),
+    );
+    renderApp("/?q=newlead");
+    const all = await screen.findByRole("region", { name: "All leads" });
+    await userEvent.click(await within(all).findByRole("button", { name: "Edit row" }));
+    const form = screen.getByRole("form", { name: "Edit inquiry" });
+
+    await choose(form, "Status", "Closed");
+    await userEvent.click(within(form).getByRole("button", { name: "Save row" }));
+
+    // Blocked: the reason is unanswered, and "No response" is not silently filled in.
+    expect(within(form).getByRole("combobox", { name: "Lost reason" })).toHaveAccessibleDescription(
+      "Choose why the lead was lost",
+    );
+    expect(sent).toEqual([]);
+
+    await choose(form, "Lost reason", "Price");
+    expect(within(form).queryByText("Choose why the lead was lost")).toBeNull();
+    await userEvent.click(within(form).getByRole("button", { name: "Save row" }));
+
+    await screen.findByRole("region", { name: "All leads" });
+    expect(sent).toEqual([expect.objectContaining({ lost_reason: "price" })]);
+  });
+
   it("explains that an inquiry closes as lost and asks only why", async () => {
     renderApp("/?q=newlead");
     const all = await screen.findByRole("region", { name: "All leads" });
