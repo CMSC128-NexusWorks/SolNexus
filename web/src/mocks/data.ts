@@ -40,6 +40,7 @@ function daysAhead(days: number, hour = 2) {
 const clinicId = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 export const BOOKING_INQUIRY_ID = "70000000-0000-4000-8000-000000000002";
+export const CLOSED_INQUIRY_ID = "70000000-0000-4000-8000-000000000003";
 export const BOOKING_EVENT_ID = "51000000-0000-4000-8000-000000000001";
 
 export const MOCK_LEADS: LeadRow[] = [
@@ -225,6 +226,25 @@ export const MOCK_LEADS: LeadRow[] = [
     // Shares its last 10 digits with Seaside Dental & Medical, so clinic matches have something to show.
     proposed_contact_number: "0921 000 0606",
     proposal_source: "booking_form",
+  },
+  // SNX-83: an inquiry closed as lost (it went quiet). It stays in All leads under Closed, read-only until reopened.
+  {
+    lead_id: CLOSED_INQUIRY_ID,
+    record_type: "inquiry",
+    clinic_id: null,
+    clinic_name: null,
+    clinic_name_state: "unknown",
+    contact_person: null,
+    contact_number: null,
+    email: "quietlead@example.test",
+    status_code: "closed",
+    close_outcome: "lost",
+    lost_reason: "no_response",
+    next_action: null,
+    next_action_date: null,
+    last_contact_at: daysAgo(40),
+    channels: ["gmail"],
+    version: 2,
   },
 ];
 

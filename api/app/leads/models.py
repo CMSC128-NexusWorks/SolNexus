@@ -101,3 +101,24 @@ class InquiryClose(BaseModel):
     version: int = Field(ge=1)
     lost_reason: LostReason
     reason: str | None = None
+
+
+class InquiryReopen(BaseModel):
+    """Reopen an inquiry closed as lost (SNX-83): it returns to the open lists, its outcome cleared.
+
+    The reason is required: a reopen undoes a recorded loss, so the audit says why. The status may be any open one
+    (default follow-up needed), and the follow-up date defaults to today in Manila, so the lead lands in Due today.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_max_length=MAX_TEXT_LENGTH)
+    version: int = Field(ge=1)
+    reason: str = Field(min_length=1)
+    status_code: Literal["contacted", "proposal_sent", "awaiting_demo", "follow_up_needed"] = "follow_up_needed"
+    next_action_date: date | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("Say why the inquiry is reopened")
+        return value

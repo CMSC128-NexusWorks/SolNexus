@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 from app.auth.router import CurrentStaff
 from app.db import Db
-from .models import RowEdit, Confirmation, InquiryClose, ManualClinicCreate, Status
+from .models import RowEdit, Confirmation, InquiryClose, InquiryReopen, ManualClinicCreate, Status
 from . import repository as repo, writes
 
 router = APIRouter(tags=["leads"])
@@ -113,6 +113,12 @@ def inquiry_edit(lead_id: UUID, body: RowEdit, conn: Db, user: CurrentStaff):
 def inquiry_close(lead_id: UUID, body: InquiryClose, conn: Db, user: CurrentStaff):
     """Close an open inquiry as lost, without naming its clinic (gold-analytics-v1.md)."""
     return writes.close_inquiry(conn, lead_id, body, user.user_id)
+
+
+@router.post("/inquiries/{lead_id}/reopen")
+def inquiry_reopen(lead_id: UUID, body: InquiryReopen, conn: Db, user: CurrentStaff):
+    """Reopen an inquiry closed as lost: back in the open lists, outcome cleared, audited (SNX-83)."""
+    return writes.reopen_inquiry(conn, lead_id, body, user.user_id)
 
 
 @router.get("/inquiries/{lead_id}/clinic-matches")

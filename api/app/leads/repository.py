@@ -115,12 +115,15 @@ def effective_sql():
       LEFT JOIN silver.leads s ON s.lead_id=c.clinic_id AND s.record_type='clinic'
       UNION ALL
       SELECT i.inquiry_id, 'inquiry', NULL::uuid, NULL, 'unknown', {inquiry}, NULL::text AS discovery_source, i.version,
-        -- Only open inquiries are listed, and an open inquiry has no outcome yet.
-        NULL::text AS close_outcome, NULL::text AS lost_reason,
+        -- An open inquiry has no outcome yet; one closed as lost keeps its reason in the list (SNX-83).
+        i.close_outcome, i.lost_reason,
         NULL::timestamptz, ARRAY[i.source_channel],
-        (s.lead_id IS NULL OR s.version <> i.version),
-        -- A booking inquiry's form named a clinic: staff confirm that proposal instead of emailing to ask.
-        CASE WHEN s.proposed_clinic_name IS NOT NULL THEN 'confirm_proposed_name' ELSE 'request_clinic_name' END,
+        -- silver.leads holds open inquiries only, so a closed one is never waiting on a projection.
+        i.state = 'open' AND (s.lead_id IS NULL OR s.version <> i.version),
+        -- A booking inquiry's form named a clinic: staff confirm that proposal instead of emailing to ask. A closed
+        -- inquiry asks for nothing until it is reopened.
+        CASE WHEN i.state <> 'open' THEN NULL
+             WHEN s.proposed_clinic_name IS NOT NULL THEN 'confirm_proposed_name' ELSE 'request_clinic_name' END,
         concat_ws(' ',i.source_channel,i.source_account_id,i.external_participant_id,s.proposed_clinic_name),
         NULL::text AS latest_topic,
         im.next_meeting_at, {SNAPSHOT_SIGNALS}, {SNAPSHOT_INSIGHT},
@@ -128,7 +131,9 @@ def effective_sql():
       FROM app.lead_inquiries i
       LEFT JOIN inquiry_meetings im USING(inquiry_id)
       LEFT JOIN silver.leads s ON s.lead_id=i.inquiry_id AND s.record_type='inquiry'
-      WHERE i.state='open'
+      -- Open inquiries, and those closed as lost: like a closed clinic, they stay findable in All leads (SNX-83). One
+      -- closed by confirmation is not listed: it lives on as its clinic.
+      WHERE i.state='open' OR i.confirmed_clinic_id IS NULL
     )"""
 
 
@@ -261,7 +266,8 @@ def list_leads(
             "next_action_date <= CAST(:business_date AS date) AND status_code IS DISTINCT FROM 'closed'"
         )
     elif mode == "needs-name":
-        where.append("record_type='inquiry' AND next_action_date IS NULL")
+        # Asking for a clinic name is open work: an inquiry closed as lost is no longer waiting for one.
+        where.append("record_type='inquiry' AND next_action_date IS NULL AND status_code IS DISTINCT FROM 'closed'")
     elif mode == "suggested":
         # suggested_action is a snapshot, status_code is live: a lead staff closed since the last publication
         # leaves the list at once (the contract gives a closed lead no suggestion), as it leaves Due today.

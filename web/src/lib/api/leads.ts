@@ -2,6 +2,7 @@ import { apiDownload, apiFetch } from "./client";
 import type {
   ClinicMatchesPage,
   ClosedInquiry,
+  InquiryReopen,
   LostReason,
   HistoryPage,
   LeadRow,
@@ -75,6 +76,12 @@ export const closeInquiry = (row: LeadRow, lostReason: LostReason, reason: strin
   apiFetch<ClosedInquiry>(`/inquiries/${row.lead_id}/close`, {
     method: "POST",
     body: { version: row.version, lost_reason: lostReason, reason },
+  });
+/** Reopen an inquiry closed as lost (SNX-83). A closed clinic reopens through `updateLead` with an open status. */
+export const reopenInquiry = (row: LeadRow, changes: Omit<InquiryReopen, "version">) =>
+  apiFetch<LeadRow>(`/inquiries/${row.lead_id}/reopen`, {
+    method: "POST",
+    body: { ...changes, version: row.version },
   });
 interface ConfirmationBase {
   version: number;

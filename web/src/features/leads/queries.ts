@@ -11,11 +11,12 @@ import {
   getNeedsName,
   getPipelineStatus,
   getSuggestedLeads,
+  reopenInquiry,
   updateLead,
   type Confirmation,
   type RowChanges,
 } from "@/lib/api/leads";
-import type { LeadRow, LeadsQuery } from "@/lib/api/types";
+import type { LeadRow, LeadsQuery, StatusCode } from "@/lib/api/types";
 
 // One key family and invalidation policy serves every table, detail view and mutation.
 export const leadKeys = {
@@ -125,17 +126,31 @@ export function useLeadUpdate(row: LeadRow, onSaved: () => void) {
       }
       await updateLead(row, changes, reason);
     },
-    onSuccess: async (_result, { changes }) => {
-      if (closesInquiry(row, changes)) {
-        // A closed inquiry is no longer a readable lead: evict its cached views before refetching the tables.
-        for (const key of [
-          leadKeys.detail,
-          leadKeys.history,
-          leadKeys.meetings,
-          leadKeys.clinicMatches,
-        ])
-          client.removeQueries({ queryKey: key(row.lead_id) });
-      }
+    onSuccess: async () => {
+      // A closed inquiry stays a readable lead (SNX-83): refetching shows it closed, in All leads only.
+      await client.invalidateQueries({ queryKey: leadKeys.all });
+      onSaved();
+    },
+  });
+}
+/** What a Reopen form submits: the open status and follow-up date it lands on, and why. */
+export interface Reopening {
+  status_code: Exclude<StatusCode, "closed">;
+  next_action_date: string;
+  reason: string;
+}
+/**
+ * Reopen a closed lead (SNX-83). An inquiry has its own endpoint, because PATCH refuses a closed inquiry; a clinic is a
+ * row edit to an open status, which the API answers by clearing the close outcome.
+ */
+export function useLeadReopen(row: LeadRow, onSaved: () => void) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ reason, ...changes }: Reopening) =>
+      row.record_type === "inquiry"
+        ? reopenInquiry(row, { ...changes, reason })
+        : updateLead(row, changes, reason),
+    onSuccess: async () => {
       await client.invalidateQueries({ queryKey: leadKeys.all });
       onSaved();
     },

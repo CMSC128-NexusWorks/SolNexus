@@ -71,8 +71,10 @@ funnel uses the same stages **in SolTech's order**:
   needs a written reason). An inquiry can be closed as lost without naming its clinic
   (`POST /api/v1/inquiries/{id}/close`).
 
-A lead that is reopened (its status leaves `closed`) is open again; its next close decides the outcome. Clinics closed
-before outcomes existed keep a null outcome and are reported in coverage as `legacy_closed_without_outcome`.
+A lead that is reopened (its status leaves `closed`) is open again; its next close decides the outcome. An inquiry is
+reopened with `POST /api/v1/inquiries/{id}/reopen`, which clears its `closed_at` and outcome and writes an
+`inquiry_reopen` status event (SNX-83). Clinics closed before outcomes existed keep a null outcome and are reported in
+coverage as `legacy_closed_without_outcome`.
 
 - **Status and outcome are taken as of the snapshot.** Gold reads `app` minutes after silver's snapshot time, so a
   clinic's current row is rewound: every audited change to `status_code`, `close_outcome` or `lost_reason` made after
