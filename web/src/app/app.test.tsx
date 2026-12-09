@@ -33,6 +33,16 @@ describe("app routing", () => {
 
     expect(await screen.findByText(/^Synced /)).toBeInTheDocument();
   });
+
+  it("shows the SolNexus logo beside the name, as decoration the link's text already names", async () => {
+    renderApp("/");
+
+    const home = await screen.findByRole("link", { name: "SolNexus" });
+    const logo = home.querySelector("img");
+    expect(logo).toHaveAttribute("src", "/solnexus-mark.svg");
+    // An empty alt keeps screen readers from reading "SolNexus" twice.
+    expect(logo).toHaveAttribute("alt", "");
+  });
 });
 
 describe("staff session", () => {
