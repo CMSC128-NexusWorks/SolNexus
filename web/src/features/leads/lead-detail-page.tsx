@@ -2,7 +2,7 @@ import { useLead, useLeadHistory } from "./queries";
 import { Link, useLocation, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { DataState } from "./data-state";
-import { LeadTable } from "./lead-table";
+import { ClinicHeaderCard } from "./clinic-header-card";
 import { ConfirmClinic } from "./confirm-clinic";
 import { ConfirmFromBooking } from "./confirm-from-booking";
 import { MeetingsList } from "./meetings-list";
@@ -34,13 +34,8 @@ export function LeadDetailPage() {
           lead.data?.proposed_clinic_name ??
           (lead.data ? "Clinic name unknown" : "Lead detail")}
       </h1>
-      {lead.data && !lead.data.clinic_name && lead.data.proposed_clinic_name && (
-        <p className="text-muted-foreground">
-          Proposed by the booking form · clinic name not confirmed yet
-        </p>
-      )}
       <DataState pending={lead.isPending} error={lead.error} retry={() => void lead.refetch()} />
-      {lead.data && <LeadTable rows={[lead.data]} empty="Lead not found." />}
+      {lead.data && <ClinicHeaderCard lead={lead.data} />}
       {lead.data && <InsightCard insight={lead.data.insight} />}
       {clinicId && <MeetingsList leadId={clinicId} />}
       <section aria-labelledby="history-heading" className="grid gap-3">

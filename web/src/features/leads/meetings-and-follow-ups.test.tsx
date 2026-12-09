@@ -83,7 +83,7 @@ describe("SNX-75 meetings, booking inquiries and suggested follow-ups", () => {
     accept.focus();
     await userEvent.keyboard("{Enter}");
     const form = screen.getByRole("form", { name: "Accept suggestion for Clinic name unknown" });
-    expect(within(form).getByLabelText("Next-action date")).toHaveValue(businessDate(0));
+    expect(within(form).getByLabelText("Follow up on")).toHaveValue(businessDate(0));
     await userEvent.click(within(form).getByRole("button", { name: "Save follow-up" }));
 
     await waitFor(() => expect(sent).toHaveLength(1));
