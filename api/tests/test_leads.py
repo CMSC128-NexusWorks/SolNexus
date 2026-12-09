@@ -1,11 +1,13 @@
 """SNX-30 integration tests run real migrations, PostgreSQL queries and the actual HTTP routes."""
 
 import re
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 import pytest
 from sqlalchemy import text
 from app.db import engine, get_db
+from app.leads import repository
 from app.main import app
 
 # The dbt models, found at the same repo-relative path everywhere: on a CI runner parents[2] is the repo root, and
@@ -168,6 +170,49 @@ def test_due_rules_and_readthrough(db, signed_in):
     assert all(r["pending_projection"] for r in response.json()["items"])
     publish(db)
     assert not signed_in.get("/api/v1/leads/" + today).json()["pending_projection"]
+
+
+@pytest.mark.parametrize(
+    ("instant_utc", "due_names"),
+    [
+        # 23:59 on December 9 in Manila: the 10th is still tomorrow.
+        ("2026-12-09T15:59:00+00:00", ["Dec 9 Clinic"]),
+        # 00:30 on December 10 in Manila, still December 9 in UTC: the 10th is due now.
+        ("2026-12-09T16:30:00+00:00", ["Dec 10 Clinic", "Dec 9 Clinic"]),
+    ],
+)
+def test_due_today_follows_the_manila_calendar_not_utc(
+    db, signed_in, monkeypatch, instant_utc, due_names
+):
+    """SNX-44 date boundary: between 16:00 and 24:00 UTC, Manila is already on the next day.
+
+    SolTech works on Manila days, so a follow-up dated the 10th must be due from Manila midnight,
+    eight hours before the UTC date changes. The clock is frozen only where the due query reads it.
+    """
+    instant = datetime.fromisoformat(instant_utc)
+
+    class FrozenClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz)
+
+    monkeypatch.setattr(repository, "datetime", FrozenClock)
+    for name, day in [
+        ("Dec 9 Clinic", "2026-12-09"),
+        ("Dec 10 Clinic", "2026-12-10"),
+        ("Dec 11 Clinic", "2026-12-11"),
+    ]:
+        db.execute(
+            text(
+                """INSERT INTO app.clinics(clinic_name,status_code,next_action_date,origin)
+                   VALUES(:name,'contacted',CAST(:day AS date),'manual')"""
+            ),
+            dict(name=name, day=day),
+        )
+    response = signed_in.get("/api/v1/leads/due")
+    assert response.status_code == 200, response.text
+    names = [r["clinic_name"] for r in response.json()["items"]]
+    assert sorted(names) == sorted(due_names)
 
 
 def test_search_filter_and_keyset(db, signed_in):
