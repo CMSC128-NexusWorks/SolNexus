@@ -19,22 +19,34 @@ export function ClinicHeaderCard({ lead }: { lead: LeadRow }) {
   const [reopening, setReopening] = useState(false);
   // An inquiry closed as lost is read-only until reopened (SNX-83): Reopen replaces Edit.
   const closedInquiry = lead.record_type === "inquiry" && lead.status_code === "closed";
-  const name = lead.clinic_name ?? lead.proposed_clinic_name ?? "Clinic name unknown";
   return (
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="grid gap-2">
-          <CardTitle className="text-xl">{name}</CardTitle>
+          {/* The page heading already shows the clinic name, so the card leads with the contact. */}
+          <CardTitle className="text-lg">
+            {lead.contact_person || "Contact person unknown"}
+          </CardTitle>
           {!lead.clinic_name && lead.proposed_clinic_name && (
             <Badge variant="outline" className="w-fit">
               Proposed · from booking form
             </Badge>
           )}
-          <p className="text-sm text-muted-foreground">
-            {lead.contact_person || "Contact person unknown"}
-          </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {lead.record_type === "inquiry" &&
+            !closedInquiry &&
+            lead.next_action !== "confirm_proposed_name" &&
+            lead.email && (
+              <Button variant="outline" asChild>
+                <a
+                  href={`mailto:${encodeURIComponent(lead.email)}?subject=Your%20clinic%20name&body=Could%20you%20please%20confirm%20your%20clinic%20name%3F`}
+                >
+                  <Mail aria-hidden="true" />
+                  Email to ask
+                </a>
+              </Button>
+            )}
           {lead.status_code === "closed" && (
             <Button variant="outline" onClick={() => setReopening((value) => !value)}>
               <RotateCcw aria-hidden="true" />
@@ -77,9 +89,6 @@ export function ClinicHeaderCard({ lead }: { lead: LeadRow }) {
             </dt>
             <dd className="break-words">{lead.email ?? "Email unknown"}</dd>
           </div>
-          {lead.pending_projection && (
-            <div className="min-w-0 text-sm text-muted-foreground">Staff changes pending sync</div>
-          )}
           <div className="min-w-0">
             <dt className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
               Suggested topic
@@ -144,6 +153,9 @@ export function ClinicHeaderCard({ lead }: { lead: LeadRow }) {
             </dd>
           </div>
         </dl>
+        {lead.pending_projection && (
+          <p className="text-sm text-muted-foreground">Staff changes pending sync</p>
+        )}
         {editing && <RowEditor row={lead} close={() => setEditing(false)} />}
         {reopening && (
           <ReopenLead
