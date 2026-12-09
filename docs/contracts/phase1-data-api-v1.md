@@ -100,7 +100,19 @@ The landing page shows **Due today** above **All leads** as two visible tables. 
 
 `last_contact_at` derives only from a linked interaction with a trustworthy source event time; if absent, show null. This avoids treating import time or sync time as a conversation. History orders by event time then source key, includes only linked interactions for that clinic, and labels derived topic/status as suggestions. Unlinked messages remain in authorized review, not another clinic's history.
 
-FR-19 export is a current **snapshot** of authorized lead data, not a backup or import source. Proposed columns: `lead_id`, `record_type`, `clinic_name`, `clinic_name_state`, `contact_person`, `contact_number`, `email`, `region`, `province`, `municipality`, `address`, `status_code`, `next_action_date`, `next_step`, `calling_notes`, `person_spoken_to`, `point_person`, `discovery_source`, `last_contact_at`, `origin`. `lead_id` is the inquiry or clinic UUID; `record_type` distinguishes them. Include a format/version marker and export time; no raw message payload, private import errors, or unlinked messages. Unknown clinic names export as blank with `clinic_name_state=unknown`, never as a guessed string. Escape spreadsheet formula-leading text on export. Export and list must reflect the same effective field values for a given snapshot.
+FR-19 export is a current **snapshot** of authorized lead data, not a backup or import source. Columns, in this order: `lead_id`, `record_type`, `clinic_name`, `clinic_name_state`, `contact_person`, `contact_number`, `email`, `region`, `province`, `municipality`, `address`, `status_code`, `next_action_date`, `next_step`, `calling_notes`, `person_spoken_to`, `point_person`, `discovery_source`, `last_contact_at`, `origin`. `lead_id` is the inquiry or clinic UUID; `record_type` distinguishes them. Include a format/version marker and export time; no raw message payload, private import errors, or unlinked messages. Unknown clinic names export as blank with `clinic_name_state=unknown`, never as a guessed string. Escape spreadsheet formula-leading text on export. Export and list must reflect the same effective field values for a given snapshot.
+
+As built (SNX-53, `api/app/leads/export.py`):
+
+- **File:** `.xlsx`, named `solnexus-leads-<Manila date>.xlsx`, sent with `Cache-Control: no-store`.
+- **Sheets:**
+  - **Leads:** one header row with the column names above, then one row per lead.
+  - **Export info:** the format marker `solnexus-lead-export-v1`, the export time in UTC and in Manila, and the row count.
+- **Rows:** the same rows and order as All leads, unfiltered. That includes closed clinics and inquiries closed as lost (SNX-83).
+- **`origin`:** for a clinic, `import`, `manual` or `inquiry`; for an inquiry, the channel that opened it (for example `gmail`).
+- **Times and dates:** times are Manila wall time, and dates are real spreadsheet dates.
+- **Formula-looking text:** text starting with `=`, `+`, `-`, `@`, a tab or a carriage return is stored as text with Excel's quote prefix. It shows unchanged and stays text if edited.
+- **Uploading it back:** the sheet names are not the legacy workbook's, so `POST /imports` refuses the file with `unsupported_workbook_format`.
 
 ## API shape (proposed `/api/v1`)
 
@@ -133,7 +145,7 @@ Sessions are server-side: they expire after 8 hours without an API request or 7 
 | `POST /api/v1/source-identities/confirm` | Exact source identity key, `clinic_id`, nullable `expected_active_mapping_id`, reason | `200` recorded confirmation and bounded re-evaluation job ID; conflicting active mapping `409` |
 | `POST /api/v1/source-identities/{mapping_id}/correct` | New `clinic_id`, required reason and `expected_active_mapping_id` equal to path ID | `200` old mapping revoked, new mapping ID and re-evaluation job ID; stale mapping `409` |
 | `POST /api/v1/source-identities/{mapping_id}/revoke` | Required reason and `expected_active_mapping_id` equal to path ID | `200` mapping revoked and re-evaluation job ID; stale mapping `409` |
-| `GET /api/v1/leads/export` | No body | `200` spreadsheet with format/version marker and snapshot time |
+| `GET /api/v1/leads/export` | No body | `200` `.xlsx` of All leads with format/version marker and snapshot time (SNX-53) |
 | `GET /api/v1/analytics/overview` | `months` (1–12, default 6) | `200` KPIs, funnel, speed-to-lead, channels, lost reasons, objections, heatmap and coverage from `gold`, with gold publication metadata ([gold contract](gold-analytics-v1.md#api)) |
 | `GET /api/v1/analytics/response-times` | `weeks` (4–52, default 26) | `200` weekly response-time rows from `gold` |
 | `GET /api/v1/analytics/at-risk` | `limit` (1–100, default 20) | `200` open leads waiting on SolTech past the response target |
