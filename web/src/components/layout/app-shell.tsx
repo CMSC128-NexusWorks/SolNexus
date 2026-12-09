@@ -1,6 +1,6 @@
 import { Link, Outlet, useNavigate } from "react-router";
 import { toast } from "sonner";
-import { ChartNoAxesCombined, ClipboardList, FileSpreadsheet, Stethoscope } from "lucide-react";
+import { ChartNoAxesCombined, ClipboardList, FileSpreadsheet } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -31,7 +31,8 @@ export function AppShell() {
         {/* Wraps on narrow screens: with Leads and Analytics links the nav no longer fits a phone-width row. */}
         <div className="mx-auto flex min-h-16 w-full flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:grid md:h-16 md:grid-cols-[auto_1fr_auto] md:py-0 lg:px-10">
           <Link to="/" className="flex items-center gap-3 font-semibold text-white">
-            <Stethoscope aria-hidden="true" className="size-5 text-header-accent" />
+            {/* The logo is decorative: the "SolNexus" text beside it already names the link. */}
+            <img src="/solnexus-mark.svg" alt="" className="h-6 w-auto" />
             SolNexus
           </Link>
           <div className="md:justify-self-center">
