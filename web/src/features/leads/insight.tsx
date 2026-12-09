@@ -22,6 +22,8 @@ export function UrgencyBadge({ insight }: { insight?: LeadInsight | null }) {
     <Badge
       variant={insight.urgency === "high" ? "destructive" : "outline"}
       title={`${AI_LABEL}: ${insight.summary}`}
+      // Wraps inside a narrow table column (768px, SNX-45) instead of spilling over the next one.
+      className="h-auto whitespace-normal"
     >
       <Sparkles aria-hidden />
       {URGENCY_LABELS[insight.urgency]} (AI)
