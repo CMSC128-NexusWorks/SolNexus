@@ -15,6 +15,22 @@ export function getLeads(query: LeadsQuery = {}) {
   return apiFetch<LeadsPage>("/leads", { query: { ...query } });
 }
 
+export type ManualClinic = Pick<LeadRow, "clinic_name"> &
+  Partial<
+    Pick<
+      LeadRow,
+      | "contact_person"
+      | "contact_number"
+      | "email"
+      | "status_code"
+      | "next_action_date"
+      | "discovery_source"
+    >
+  >;
+/** Create an outbound lead; this does not establish any email or calendar identity mapping. */
+export const createClinic = (body: ManualClinic) =>
+  apiFetch<LeadRow>("/clinics", { method: "POST", body });
+
 export function getDueLeads(cursor?: string, date?: string) {
   return apiFetch<LeadsPage>("/leads/due", { query: { cursor, date } });
 }

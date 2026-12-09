@@ -98,8 +98,9 @@ def effective_sql():
       LEFT JOIN silver.interactions si ON si.raw_message_id=m.raw_message_id
       GROUP BY r.clinic_id
     ), effective AS (
+      -- Discovery source is app-owned context; dbt refreshes must not replace the staff-entered value.
       SELECT c.clinic_id AS lead_id, 'clinic'::text AS record_type, c.clinic_id,
-        c.clinic_name, 'confirmed'::text AS clinic_name_state, {shared}, c.version,
+        c.clinic_name, 'confirmed'::text AS clinic_name_state, {shared}, c.discovery_source, c.version,
         -- The close outcome (gold-analytics-v1.md): null while open, and on clinics closed before outcomes existed.
         c.close_outcome, c.lost_reason,
         act.last_contact_at, coalesce(act.channels, ARRAY[]::text[]) AS channels,
@@ -113,7 +114,7 @@ def effective_sql():
       LEFT JOIN clinic_meetings cm USING(clinic_id)
       LEFT JOIN silver.leads s ON s.lead_id=c.clinic_id AND s.record_type='clinic'
       UNION ALL
-      SELECT i.inquiry_id, 'inquiry', NULL::uuid, NULL, 'unknown', {inquiry}, i.version,
+      SELECT i.inquiry_id, 'inquiry', NULL::uuid, NULL, 'unknown', {inquiry}, NULL::text AS discovery_source, i.version,
         -- Only open inquiries are listed, and an open inquiry has no outcome yet.
         NULL::text AS close_outcome, NULL::text AS lost_reason,
         NULL::timestamptz, ARRAY[i.source_channel],
