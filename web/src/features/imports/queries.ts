@@ -44,11 +44,12 @@ export function useImportDecision(batchId: string) {
       if (batch) client.setQueryData(importKeys.batch(batchId), batch);
     },
     // Decisions create or link clinics, so the dashboard tables must refetch too.
-    onSettled: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: importKeys.batch(batchId) }),
-        client.invalidateQueries({ queryKey: leadKeys.all }),
-      ]),
+    // Reload without awaiting it. A returned promise would hold back mutateAsync until the reload ends, so a
+    // decision's "saved" notice could land after a later field review's conflict notice and hide it.
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: importKeys.batch(batchId) });
+      void client.invalidateQueries({ queryKey: leadKeys.all });
+    },
   });
 }
 
@@ -58,10 +59,11 @@ export function useFieldReviewResolution(batchId: string) {
   return useMutation({
     mutationFn: ({ reviewId, body }: { reviewId: string; body: FieldReviewResolution }) =>
       resolveFieldReview(reviewId, body),
-    onSettled: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: importKeys.batch(batchId) }),
-        client.invalidateQueries({ queryKey: leadKeys.all }),
-      ]),
+    // Reload without awaiting it. A returned promise would hold back mutateAsync until the reload ends, so a
+    // decision's "saved" notice could land after a later field review's conflict notice and hide it.
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: importKeys.batch(batchId) });
+      void client.invalidateQueries({ queryKey: leadKeys.all });
+    },
   });
 }
