@@ -147,7 +147,10 @@ export interface LeadRow {
   insight?: LeadInsight | null;
 }
 
-/** What `POST /inquiries/{id}/close` returns: the inquiry left the open lists, so there is no lead row to show. */
+/**
+ * What `POST /inquiries/{id}/close` returns. The inquiry leaves the open-work lists but stays in All leads as a closed
+ * lead (SNX-83); read its row from `GET /leads/{id}`.
+ */
 export interface ClosedInquiry {
   lead_id: string;
   record_type: "inquiry";
@@ -157,6 +160,18 @@ export interface ClosedInquiry {
   close_outcome: "lost";
   lost_reason: LostReason;
   closed_at: string;
+}
+
+/**
+ * `POST /inquiries/{id}/reopen` (SNX-83): reopen an inquiry closed as lost. The reason is required; the status defaults
+ * to follow-up needed and the follow-up date to today (Manila). Answers the reopened lead row, or `409
+ * open_inquiry_exists` with the sender's open inquiry id in `details[0].reason`.
+ */
+export interface InquiryReopen {
+  version: number;
+  reason: string;
+  status_code?: Exclude<StatusCode, "closed">;
+  next_action_date?: string;
 }
 
 /** One calendar meeting of a lead (GET /leads/{lead_id}/meetings). No titles, guests, links or addresses. */

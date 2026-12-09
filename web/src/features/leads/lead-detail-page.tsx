@@ -19,6 +19,11 @@ export function LeadDetailPage() {
   const history = useLeadHistory(clinicId);
   const messages = history.data?.pages.flatMap((p) => p.items) ?? [];
   const returnTo = (location.state as { returnTo?: string } | null)?.returnTo ?? "/";
+  // The inquiry row while it is open; a closed inquiry is read-only until reopened (SNX-83).
+  const openInquiry =
+    lead.data?.record_type === "inquiry" && lead.data.status_code !== "closed"
+      ? lead.data
+      : undefined;
   return (
     <div className="grid gap-6">
       <Link className="underline" to={returnTo}>
@@ -80,17 +85,18 @@ export function LeadDetailPage() {
           </Button>
         )}
       </section>
-      {lead.data?.record_type === "inquiry" && lead.data.proposed_clinic_name && (
+      {/* A closed inquiry is read-only until reopened (SNX-83): its row offers Reopen, nothing to confirm here. */}
+      {openInquiry?.proposed_clinic_name && (
         <>
-          <ConfirmFromBooking row={lead.data} />
+          <ConfirmFromBooking row={openInquiry} />
           <details className="rounded border p-4">
             <summary>Or confirm from a reviewed email reply</summary>
-            <ConfirmClinic row={lead.data} messages={messages} />
+            <ConfirmClinic row={openInquiry} messages={messages} />
           </details>
         </>
       )}
-      {lead.data?.record_type === "inquiry" && !lead.data.proposed_clinic_name && (
-        <ConfirmClinic row={lead.data} messages={messages} />
+      {openInquiry && !openInquiry.proposed_clinic_name && (
+        <ConfirmClinic row={openInquiry} messages={messages} />
       )}
     </div>
   );
