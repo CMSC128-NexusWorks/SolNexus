@@ -29,7 +29,7 @@ The mock serves all of it, and its confirmation follows the API's evidence rules
 
 **Closed leads (SNX-83).** A closed lead stays in All leads (All statuses, and the **Closed** filter), its status reading "Closed · Won" or "Closed · Lost (reason)". **Reopen** on its row (and so on its page) shows the change before saving: status Follow-up needed and **Follow up on** today, both editable, and a required reason prefilled "Reopened". A closed inquiry is read-only until reopened: no Edit row, Email to ask or confirm forms, and no history. If its sender already has an open inquiry, the refusal links to it. The mock serves a closed inquiry (`quietlead@example.test`) and follows the API's reopen rules, matching senders by email. Design: [closed lead archive](../docs/superpowers/specs/2026-12-09-closed-lead-archive-design.md).
 
-**Download leads** (above All leads) saves `GET /leads/export` as `solnexus-leads-<Manila date>.xlsx`, or `.csv` if the API sends CSV. It always exports every current lead; search and the status filter don't apply. The mock serves a synthetic CSV with the contract's columns. The real endpoint arrives with SNX-53.
+**Download leads** (above All leads) saves `GET /leads/export` as `solnexus-leads-<Manila date>.xlsx`, or `.csv` if the API sends CSV. It always exports every current lead; search and the status filter don't apply. The mock serves a synthetic CSV with the contract's columns; the real endpoint (SNX-53) sends `.xlsx`.
 
 > After pulling changes to `package.json`, Docker keeps old packages in the `web_node_modules` volume. Run `docker compose run --rm web npm install` to refresh it.
 

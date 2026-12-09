@@ -1,12 +1,12 @@
 """SNX-30 routes are mounted under the authenticated application router."""
 
-from datetime import date
+from datetime import date, datetime, timezone
 from uuid import UUID
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from app.auth.router import CurrentStaff
 from app.db import Db
 from .models import RowEdit, Confirmation, InquiryClose, InquiryReopen, ManualClinicCreate, Status
-from . import repository as repo, writes
+from . import export, repository as repo, writes
 
 router = APIRouter(tags=["leads"])
 
@@ -65,6 +65,23 @@ def suggested(
 @router.get("/pipeline/status")
 def pipeline_status(conn: Db):
     return repo.metadata(conn)
+
+
+# Declared before /leads/{lead_id}, which would otherwise take "export" as a lead ID.
+@router.get("/leads/export")
+def export_leads(conn: Db) -> Response:
+    """FR-19 spreadsheet download (SNX-53): the All leads snapshot as .xlsx. Signed-in staff only, like every lead
+    route on the protected router. no-store keeps lead data out of shared and browser caches."""
+    exported_at = datetime.now(timezone.utc)
+    body = export.build_workbook(export.export_rows(conn), exported_at)
+    return Response(
+        content=body,
+        media_type=export.XLSX,
+        headers={
+            "Content-Disposition": f'attachment; filename="{export.export_filename(exported_at)}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/leads/{lead_id}")
