@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -16,7 +16,8 @@ import type { ImportBatchState, ImportResult, ImportRowCandidate } from "@/lib/a
 import { formatDateTime } from "@/lib/format";
 
 import type { ImportResultState } from "./import-page";
-import { basisLabel, reasonLabel, warningLabel } from "./labels";
+import { FieldReviewForm, GroupDecision, type HeldGroup, type Notice } from "./import-review";
+import { basisLabel, fieldLabel, reasonLabel, warningLabel } from "./labels";
 import { useImportBatch } from "./queries";
 
 const STATE_TEXT: Record<ImportBatchState, string> = {
@@ -26,7 +27,10 @@ const STATE_TEXT: Record<ImportBatchState, string> = {
   failed: "This upload failed and nothing was imported. Upload the file again to retry.",
 };
 
-/** SNX-62: what one upload did, from GET /imports/{batch_id}. Read-only; it decides nothing. */
+/**
+ * SNX-62: what one upload did, from GET /imports/{batch_id}. SNX-66: staff decide its held rows and resolve its
+ * field reviews here, so an import can be finished from the dashboard.
+ */
 export function ImportResultPage() {
   const { batchId = "" } = useParams();
   const location = useLocation();
@@ -79,14 +83,17 @@ function BatchResult({ batch, replayed }: { batch: ImportResult; replayed: boole
   const held = batch.rows.filter((row) => row.result === "needs_review");
   const openReviews = batch.field_reviews.filter((review) => review.state === "unresolved");
   const counts = batch.counts;
+  const [notice, setNotice] = useState<Notice | null>(null);
   // review_group is the import_row_id of the group's first row, which means nothing to staff, so the
-  // groups are numbered 1, 2, 3… in the order they first appear.
-  const groupNumbers = new Map(
-    [...new Set(held.map((row) => row.review_group).filter((g) => g !== null))].map((g, i) => [
-      g,
-      i + 1,
-    ]),
-  );
+  // groups are numbered 1, 2, 3… in the order they first appear. A held row without a group is its own group.
+  const groupKey = (row: (typeof held)[number]) => row.review_group ?? row.import_row_id;
+  const groups = new Map<string, HeldGroup>();
+  for (const row of held) {
+    const key = groupKey(row);
+    const group = groups.get(key) ?? { number: groups.size + 1, rows: [] };
+    group.rows.push(row);
+    groups.set(key, group);
+  }
 
   // Warnings never block a row, so show how often each occurred rather than one line per row.
   const warningCounts = new Map<string, number>();
@@ -109,6 +116,12 @@ function BatchResult({ batch, replayed }: { batch: ImportResult; replayed: boole
       <p role="status" className="font-medium">
         {STATE_TEXT[batch.state]}
       </p>
+      {notice && (
+        // A conflict is an alert: the staff member's input was not saved and the batch below changed under them.
+        <Alert role={notice.kind === "conflict" ? "alert" : "status"}>
+          <AlertDescription>{notice.text}</AlertDescription>
+        </Alert>
+      )}
 
       <section aria-labelledby="summary-heading" className="grid gap-3">
         <h2 id="summary-heading" className="text-lg font-semibold">
@@ -125,7 +138,7 @@ function BatchResult({ batch, replayed }: { batch: ImportResult; replayed: boole
           <p>
             {openReviews.length} field {openReviews.length === 1 ? "conflict" : "conflicts"} to
             resolve, where rows of the same clinic disagree on:{" "}
-            {[...new Set(openReviews.map((review) => review.field_name))].join(", ")}.
+            {[...new Set(openReviews.map((review) => fieldLabel(review.field_name)))].join(", ")}.
           </p>
         )}
       </section>
@@ -142,9 +155,7 @@ function BatchResult({ batch, replayed }: { batch: ImportResult; replayed: boole
           <ResultTable headings={["Group", "Sheet", "Row", "Clinic name", "Possible match"]}>
             {held.map((row) => (
               <TableRow key={row.import_row_id}>
-                <TableCell className="p-3">
-                  {(row.review_group && groupNumbers.get(row.review_group)) ?? "—"}
-                </TableCell>
+                <TableCell className="p-3">{groups.get(groupKey(row))?.number}</TableCell>
                 <TableCell className="p-3">{row.sheet}</TableCell>
                 <TableCell className="p-3">{row.row}</TableCell>
                 <TableCell className="p-3">{row.proposed_fields?.clinic_name ?? "—"}</TableCell>
@@ -160,6 +171,41 @@ function BatchResult({ batch, replayed }: { batch: ImportResult; replayed: boole
               </TableRow>
             ))}
           </ResultTable>
+        </section>
+      )}
+
+      {groups.size > 0 && (
+        <section aria-labelledby="decide-heading" className="grid gap-3">
+          <h2 id="decide-heading" className="text-lg font-semibold">
+            Decide held rows
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Decide each group in one step. Every decision needs a reason, which is kept with it.
+          </p>
+          {[...groups].map(([key, group]) => (
+            <GroupDecision key={key} batchId={batch.batch_id} group={group} onNotice={setNotice} />
+          ))}
+        </section>
+      )}
+
+      {openReviews.length > 0 && (
+        <section aria-labelledby="field-reviews-heading" className="grid gap-3">
+          <h2 id="field-reviews-heading" className="text-lg font-semibold">
+            Field conflicts ({openReviews.length})
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Rows of the same clinic gave different values for these fields, so they were left as
+            they were. Choose the value to keep. Each choice is saved as an audited edit of the
+            clinic.
+          </p>
+          {openReviews.map((review) => (
+            <FieldReviewForm
+              key={`${review.review_id}:${review.clinic_version}`}
+              batchId={batch.batch_id}
+              review={review}
+              onNotice={setNotice}
+            />
+          ))}
         </section>
       )}
 

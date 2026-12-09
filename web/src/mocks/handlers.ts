@@ -764,7 +764,9 @@ export const handlers = [
   }),
 
   // Simplified decision: marks rows accepted or rejected. For create_clinic over rows whose phones
-  // differ it opens a contact_number review, as the real API does for any disagreeing field.
+  // differ it opens a contact_number review, as the real API does for any disagreeing field. It refuses what
+  // the API refuses (SNX-66): a blank reason, rows from elsewhere, a link without a known clinic, and rows that
+  // spell the clinic name differently without a chosen clinic_name.
   http.post<{ batchId: string }, ImportDecisionRequest>(
     api("/imports/:batchId/decisions"),
     async ({ params, request }) => {
@@ -773,7 +775,10 @@ export const handlers = [
       if (params.batchId !== mockImport.batch_id)
         return error(404, "not_found", "Import batch not found");
       const body = await request.json();
+      if (!body.reason?.trim()) return validation("reason", "reason must not be blank");
       const rows = mockImport.rows.filter((row) => body.import_row_ids.includes(row.import_row_id));
+      if (rows.length !== body.import_row_ids.length)
+        return error(422, "rows_not_in_batch", "Every row must belong to this import batch");
       if (rows.some((row) => row.result !== "needs_review")) {
         return error(
           409,
@@ -781,6 +786,26 @@ export const handlers = [
           "Some rows were already decided; reload the import",
         );
       }
+      if (body.action === "link_clinic") {
+        if (!body.clinic_id)
+          return validation("clinic_id", "clinic_id is required for link_clinic");
+        const known =
+          MOCK_LEADS.some((lead) => lead.clinic_id === body.clinic_id) ||
+          mockImport.rows.some((row) => row.clinic_id === body.clinic_id);
+        if (!known) return error(422, "unknown_clinic", "The selected clinic does not exist");
+      }
+      const names = new Set(rows.map((row) => row.proposed_fields?.clinic_name).filter(Boolean));
+      if (body.action === "create_clinic" && !body.clinic_name && names.size > 1)
+        return HttpResponse.json<ApiErrorBody>(
+          {
+            error: {
+              code: "clinic_name_conflict",
+              message: "The rows name the clinic differently; choose the clinic name",
+              details: [{ field: "clinic_name", reason: "rows_disagree" }],
+            },
+          },
+          { status: 422 },
+        );
       const clinicId = body.clinic_id ?? crypto.randomUUID();
       for (const row of rows) {
         row.result = body.action === "reject" ? "rejected" : "accepted";
@@ -853,6 +878,7 @@ export const handlers = [
         );
       }
       const body = await request.json();
+      if (!body.reason?.trim()) return validation("reason", "reason must not be blank");
       if (body.clinic_version !== review.clinic_version) {
         return error(409, "version_conflict", "This row changed. Refresh it before retrying.");
       }
