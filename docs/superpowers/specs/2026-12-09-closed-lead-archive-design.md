@@ -58,7 +58,7 @@ No dbt change.
 
 ## Spreadsheet download
 
-`GET /leads/export` is in the contract but not built yet. When it is, it should read the same rows as All leads, closed
+`GET /leads/export` is in the contract but not built yet (SNX-53). When it is, it should read the same rows as All leads, closed
 inquiries included.
 
 ## Tests
