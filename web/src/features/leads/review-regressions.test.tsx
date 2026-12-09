@@ -124,6 +124,6 @@ describe("review regressions", () => {
     const all = await screen.findByRole("region", { name: "All leads" });
     expect(await within(all).findByText("Synthetic pricing topic")).toBeInTheDocument();
     expect(within(all).getByText("Follow-up call agreed")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Next-action date")).toBeNull();
+    expect(screen.queryByLabelText("Follow up on")).toBeNull();
   });
 });

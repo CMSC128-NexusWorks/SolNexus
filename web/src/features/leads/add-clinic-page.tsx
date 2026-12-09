@@ -146,7 +146,7 @@ export function AddClinicPage() {
             ]}
           />
           <div className="grid gap-1 text-sm">
-            <Label htmlFor="next_action_date">Next action date</Label>
+            <Label htmlFor="next_action_date">Follow up on</Label>
             <Input
               id="next_action_date"
               name="next_action_date"
