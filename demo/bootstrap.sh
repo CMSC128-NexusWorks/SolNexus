@@ -73,7 +73,10 @@ say "4/7 Building silver once, so the dashboard's write path has its snapshot"
 wait_for silver_publish "$since"
 
 say "5/7 Replaying six months of staff actions at their historical times"
-"${DEMO[@]}" run --rm --no-deps -T api python -m app.demo_history /demo/soltech_demo_history.json \
+# The history file's path is inside the container. Git Bash on Windows would rewrite it into a Windows path
+# (C:/Program Files/Git/demo/...) before docker sees it, so path conversion is off for this one command.
+# Linux and macOS ignore the variable.
+MSYS_NO_PATHCONV=1 "${DEMO[@]}" run --rm --no-deps -T api python -m app.demo_history /demo/soltech_demo_history.json \
   --actor-email "$STAFF_EMAIL"
 
 say "6/7 Rebuilding silver, then AI enrichment (if GEMINI_API_KEY is set) and gold analytics"
