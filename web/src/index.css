@@ -7,6 +7,9 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --color-header: var(--header);
+  --color-header-border: var(--header-border);
+  --color-header-accent: var(--header-accent);
   --font-heading: var(--font-sans);
   --font-sans: "Geist Variable", sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
@@ -82,6 +85,10 @@
   --sidebar-accent-foreground: #713710;
   --sidebar-border: #e6e0d6;
   --sidebar-ring: #e87838;
+  /* The signed-in top bar (Sol concept C). */
+  --header: #24233c;
+  --header-border: #34334f;
+  --header-accent: #f39a62;
 
   /* Analytics charts (dataviz reference palette, validated with the dataviz skill's validate_palette.js: the first three
      categorical slots pass every check; slots 2-3 are under 3:1 on white, so every chart carries visible labels and a

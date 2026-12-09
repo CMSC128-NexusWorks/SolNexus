@@ -1,6 +1,6 @@
 import { Link, Outlet, useNavigate } from "react-router";
 import { toast } from "sonner";
-import { ChartNoAxesCombined, ClipboardList, Stethoscope } from "lucide-react";
+import { ChartNoAxesCombined, ClipboardList, FileSpreadsheet, Stethoscope } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -27,15 +27,17 @@ export function AppShell() {
 
   return (
     <div className="flex min-h-svh flex-col">
-      <header className="border-b border-[#34334f] bg-[#24233c] text-white">
+      <header className="border-b border-header-border bg-header text-white">
         {/* Wraps on narrow screens: with Leads and Analytics links the nav no longer fits a phone-width row. */}
-        <div className="mx-auto flex min-h-16 w-full flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:grid md:h-16 md:grid-cols-[1fr_auto_1fr] md:py-0 lg:px-10">
+        <div className="mx-auto flex min-h-16 w-full flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:grid md:h-16 md:grid-cols-[auto_1fr_auto] md:py-0 lg:px-10">
           <Link to="/" className="flex items-center gap-3 font-semibold text-white">
-            <Stethoscope aria-hidden="true" className="size-5 text-[#f39a62]" />
+            <Stethoscope aria-hidden="true" className="size-5 text-header-accent" />
             SolNexus
           </Link>
-          <SyncStatus />
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="md:justify-self-center">
+            <SyncStatus />
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2 md:flex-nowrap">
             <Button
               variant="ghost"
               size="sm"
@@ -65,11 +67,11 @@ export function AppShell() {
               asChild
             >
               <Link to="/imports">
-                <ClipboardList aria-hidden="true" />
+                <FileSpreadsheet aria-hidden="true" />
                 Import workbook
               </Link>
             </Button>
-            <span className="hidden text-sm text-white/70 sm:inline">{user?.email}</span>
+            <span className="hidden text-sm text-white/70 xl:inline">{user?.email}</span>
             <Button
               variant="ghost"
               size="sm"
