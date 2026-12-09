@@ -2,7 +2,12 @@
 
 SolTech's lead workbook seeds SolNexus once (FR-02). After migration, SolNexus is the source of truth: staff edit leads in the dashboard, and the workbook is never synced back. This page covers what the importer does, how staff resolve what it will not decide alone, and how to operate it. The rules it implements are in the [data/API contract](contracts/phase1-data-api-v1.md#workbook-migration-fr-02); the code is in [api/app/imports](../api/app/imports).
 
-Staff upload the workbook from **Import workbook** in the dashboard's top bar (`/imports`, SNX-62). The results page (`/imports/{batch_id}`) shows the counts, the rows held for review with their possible matches, the rejected rows with reasons, and how often each warning occurred. Deciding held rows and resolving field reviews still go through the API below; the screen does not do them yet.
+Staff upload the workbook from **Import workbook** in the dashboard's top bar (`/imports`, SNX-62). The results page (`/imports/{batch_id}`) shows the counts, the rows held for review with their possible matches, the rejected rows with reasons, and how often each warning occurred. Staff also finish the import there (SNX-66):
+
+- **Decide held rows:** one form per review group, with the four choices under [Staff review](#staff-review). When the rows spell the clinic name differently, the form asks which spelling to use, or for another name. "Already in SolNexus" offers the clinics the rows' candidates name, and is disabled when there are none. "Different clinics" sends one `create_clinic` per row.
+- **Field conflicts:** one form per open field review. It shows what the clinic holds now and each row's value with its sheet and row. Staff keep one, type a corrected value, or leave the field empty.
+- Every decision and resolution needs a reason, as the API does.
+- When the other staff member got there first (`409 row_already_decided`, `review_already_resolved` or `version_conflict`), the page reloads the batch and says so above the forms.
 
 ## Endpoints
 

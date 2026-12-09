@@ -57,7 +57,7 @@ src/
   features/
     auth/           auth context, route guard, login page
     leads/          dashboard, lead detail, data hooks (queries.ts)
-    imports/        workbook upload and import results
+    imports/        workbook upload, import results and staff review
   lib/
     api/            typed API client: types.ts mirrors docs/contracts/phase1-data-api-v1.md
     format.ts       date helpers (Asia/Manila business dates)
@@ -84,7 +84,7 @@ src/
 | `/leads/:clinicId`  | Lead detail + history          | 04        | SNX-59         |
 | all                 | Loading / empty / error states | 08        | SNX-60         |
 | `/imports`          | Upload the lead workbook       | none      | SNX-62         |
-| `/imports/:batchId` | Import results                 | none      | SNX-62         |
+| `/imports/:batchId` | Import results and review      | none      | SNX-62, SNX-66 |
 | `/analytics`        | Analytics (How are we doing?)  | none      | SNX-40, SNX-41 |
 
 Analytics has no wireframe: its sections and rules come from `docs/contracts/gold-analytics-v1.md`, and its charts are plain SVG/HTML (no chart library) so they render and test in jsdom. Lead detail also shows the AI summary (SNX-38), labelled as an unverified suggestion.
