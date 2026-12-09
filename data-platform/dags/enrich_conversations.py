@@ -18,7 +18,11 @@ from airflow.exceptions import AirflowFailException, AirflowSkipException
 from airflow.operators.python import get_current_context
 
 from solnexus_ingest.core.orchestration import ENRICHMENT_UPDATED, SILVER_PUBLISHED, warehouse_conn
-from solnexus_ingest.core.runs import CONVERSATION_ENRICH, airflow_failure_callbacks
+from solnexus_ingest.core.runs import (
+    CONVERSATION_ENRICH,
+    airflow_dag_failure_callback,
+    airflow_failure_callbacks,
+)
 
 callbacks = airflow_failure_callbacks(CONVERSATION_ENRICH)
 
@@ -31,6 +35,11 @@ callbacks = airflow_failure_callbacks(CONVERSATION_ENRICH)
     catchup=False,
     # Two runs would send the same threads twice before either stored its result.
     max_active_runs=1,
+    # SNX-80: a task hung in a blocking call never fails, so a stuck run would block every later one with no alert.
+    # The limit sits above the worst case with every retry used (its slowest healthy run is about 3½ h, checked in
+    # tests/test_dags.py), so it only ends a stuck run. The callback then marks the run failed and sends one alert.
+    dagrun_timeout=timedelta(hours=4),
+    on_failure_callback=airflow_dag_failure_callback(CONVERSATION_ENRICH),
     default_args={
         # A provider outage or exhausted quota: try again later in the same run, then alert.
         "retries": 2,

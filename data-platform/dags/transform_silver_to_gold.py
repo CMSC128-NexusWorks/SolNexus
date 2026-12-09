@@ -17,7 +17,11 @@ from airflow.exceptions import AirflowFailException, AirflowSkipException
 from airflow.operators.python import get_current_context
 
 from solnexus_ingest.core.orchestration import SILVER_PUBLISHED, warehouse_conn
-from solnexus_ingest.core.runs import GOLD_PUBLISH, airflow_failure_callbacks
+from solnexus_ingest.core.runs import (
+    GOLD_PUBLISH,
+    airflow_dag_failure_callback,
+    airflow_failure_callbacks,
+)
 
 DBT_PROJECT_DIR = os.environ.get("DBT_PROJECT_DIR") or "/opt/airflow/dbt"
 
@@ -32,6 +36,11 @@ callbacks = airflow_failure_callbacks(GOLD_PUBLISH)
     catchup=False,
     # Runs share the gold_build schema. A silver publication during a run queues the next run, which builds from it.
     max_active_runs=1,
+    # SNX-80: a task hung in a blocking call never fails, so a stuck run would block every later one with no alert.
+    # The limit sits above the worst case with every retry used (its slowest healthy run is about 2¼ h, checked in
+    # tests/test_dags.py), so it only ends a stuck run. The callback then marks the run failed and sends one alert.
+    dagrun_timeout=timedelta(hours=3),
+    on_failure_callback=airflow_dag_failure_callback(GOLD_PUBLISH),
     default_args={
         # Transient failures only (database restart, lock timeout during the swap). A failed gold test fails at once.
         "retries": 2,

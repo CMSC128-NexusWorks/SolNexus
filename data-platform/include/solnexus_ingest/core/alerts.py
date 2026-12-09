@@ -1,7 +1,8 @@
 """Email the team once when a pipeline run finally fails (FR-18, SNX-42; docs/contracts/pipeline-alerts-v1.md).
 
-Called from the task's on_failure_callback only, i.e. after the last retry (runs.airflow_failure_callbacks). Retries
-are normal, so a transient failure that later succeeds sends nothing.
+Called from the task's on_failure_callback only, i.e. after the last retry (runs.airflow_failure_callbacks), and from
+the DAG's on_failure_callback when the whole run fails, e.g. after dagrun_timeout (runs.airflow_dag_failure_callback,
+SNX-80). Retries are normal, so a transient failure that later succeeds sends nothing.
 
 Order of work, and why:
 1. Claim the run in app.pipeline_alerts (INSERT ... ON CONFLICT DO NOTHING) and commit BEFORE sending. The row is
@@ -32,13 +33,15 @@ from urllib.parse import quote, urlencode
 
 from psycopg2.extensions import connection as Connection
 
-from solnexus_ingest.core.runs import summarize_error
+from solnexus_ingest.core.runs import dag_run_failure_summary, summarize_error
 
 log = logging.getLogger(__name__)
 
 SMTP_TIMEOUT_SECONDS = 20
 # Values copied from .env.example that were never replaced; sending with them would only fail later and less clearly.
 PLACEHOLDERS = frozenset({"replace-me", "changeme", "change-me", "your-app-password", "example"})
+# task_id recorded for a whole-run failure: a DAG callback's task instance is arbitrary, so no task is named.
+WHOLE_RUN = "(whole run)"
 
 CLAIM = """
     INSERT INTO app.pipeline_alerts (pipeline, dag_id, airflow_run_id, task_id, try_number, status, error_summary)
@@ -138,6 +141,18 @@ class Failure:
             error_summary=summarize_error(context.get("exception")),
         )
 
+    @classmethod
+    def whole_run(cls, context: Mapping[str, Any], pipeline: str) -> Failure:
+        """A run that failed as a whole (SNX-80). Names no task and no try: the context's task instance is arbitrary."""
+        return cls(
+            pipeline=pipeline,
+            dag_id=context["dag"].dag_id,
+            airflow_run_id=context["run_id"],
+            task_id=WHOLE_RUN,
+            try_number=0,
+            error_summary=dag_run_failure_summary(context.get("reason")),
+        )
+
 
 def log_link(settings: AlertSettings, failure: Failure) -> str:
     """The Airflow grid view of the failed task, built from ALERT_AIRFLOW_BASE_URL.
@@ -145,12 +160,16 @@ def log_link(settings: AlertSettings, failure: Failure) -> str:
     Built here rather than from ti.log_url, which uses Airflow's own base_url: inside Docker that is often an address
     only the containers can reach.
     """
-    query = urlencode({"dag_run_id": failure.airflow_run_id, "task_id": failure.task_id, "tab": "logs"})
+    if failure.task_id == WHOLE_RUN:
+        query = urlencode({"dag_run_id": failure.airflow_run_id})
+    else:
+        query = urlencode({"dag_run_id": failure.airflow_run_id, "task_id": failure.task_id, "tab": "logs"})
     return f"{settings.airflow_base_url}/dags/{quote(failure.dag_id)}/grid?{query}"
 
 
 def build_email(settings: AlertSettings, failure: Failure) -> EmailMessage:
     """Plain-text email with pipeline facts only (no client data, see module docstring)."""
+    whole_run = failure.task_id == WHOLE_RUN
     message = EmailMessage()
     message["Subject"] = f"[SolNexus] {failure.pipeline} failed ({failure.dag_id})"
     message["From"] = settings.sender
@@ -158,14 +177,18 @@ def build_email(settings: AlertSettings, failure: Failure) -> EmailMessage:
     message.set_content(
         "\n".join(
             [
-                "A SolNexus pipeline run failed after its last retry.",
+                "A SolNexus pipeline run failed."
+                if whole_run
+                else "A SolNexus pipeline run failed after its last retry.",
                 "",
                 f"Pipeline:  {failure.pipeline}",
                 f"DAG:       {failure.dag_id}",
-                f"Task:      {failure.task_id} (try {failure.try_number})",
+                "Task:      none, the whole run failed"
+                if whole_run
+                else f"Task:      {failure.task_id} (try {failure.try_number})",
                 f"Run:       {failure.airflow_run_id}",
                 f"Error:     {failure.error_summary or 'not available'}",
-                f"Task log:  {log_link(settings, failure)}",
+                f"{'Run' if whole_run else 'Task'} log:  {log_link(settings, failure)}",
                 "",
                 "The dashboard keeps showing the last successful data. See data-platform/README.md,",
                 '"Failures and recovery", for what to do. You get one email per failed run.',
@@ -224,6 +247,7 @@ def send_failure_alert(
     environ: Mapping[str, str] | None = None,
     connect: Callable[[], Connection] | None = None,
     smtp_factory: Callable[..., smtplib.SMTP] = smtplib.SMTP,
+    whole_run: bool = False,
 ) -> str | None:
     """Claim, send and record one alert for this failed run. Returns the final status, or None if already alerted.
 
@@ -232,7 +256,7 @@ def send_failure_alert(
     """
     try:
         settings = AlertSettings.from_environ(os.environ if environ is None else environ)
-        failure = Failure.from_context(context, pipeline)
+        failure = Failure.whole_run(context, pipeline) if whole_run else Failure.from_context(context, pipeline)
         if connect is None:
             from solnexus_ingest.core.orchestration import warehouse_conn
 

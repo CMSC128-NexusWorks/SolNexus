@@ -31,6 +31,7 @@ describe("closing a lead through the shared update hook", () => {
       }),
     );
     const inquiry = MOCK_LEADS.find((row) => row.lead_id === BOOKING_INQUIRY_ID)!;
+    const version = inquiry.version;
     let saved = false;
     const { result } = renderHook(() => useLeadUpdate(inquiry, () => (saved = true)), { wrapper });
 
@@ -44,13 +45,19 @@ describe("closing a lead through the shared update hook", () => {
       {
         path: `/api/v1/inquiries/${BOOKING_INQUIRY_ID}/close`,
         body: {
-          version: inquiry.version,
+          version,
           lost_reason: "no_response",
           reason: "Accepted suggested follow-up: Consider closing",
         },
       },
     ]);
-    expect(MOCK_LEADS.some((row) => row.lead_id === BOOKING_INQUIRY_ID)).toBe(false);
+    // It stays a lead, closed as lost (SNX-83), rather than leaving the mock's records.
+    const closed = MOCK_LEADS.find((row) => row.lead_id === BOOKING_INQUIRY_ID);
+    expect([closed?.status_code, closed?.close_outcome, closed?.lost_reason]).toEqual([
+      "closed",
+      "lost",
+      "no_response",
+    ]);
   });
 
   it("refuses a clinic close without an outcome, as the API does", async () => {

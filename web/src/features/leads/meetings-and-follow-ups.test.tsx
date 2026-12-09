@@ -51,15 +51,19 @@ describe("SNX-75 meetings, booking inquiries and suggested follow-ups", () => {
     const names = within(suggested)
       .getAllByRole("link")
       .map((link) => link.textContent);
-    // demo_upcoming (by name, an unconfirmed inquiry sorts as "Clinic name unknown"), reply_owed, prospect_quiet
+    // demo_upcoming (by name, an unconfirmed inquiry sorts as "Clinic name unknown"), demo_cancelled, reply_owed,
+    // prospect_quiet
     expect(names).toEqual([
       "Brightside Family Clinic",
       "Lakeside Diagnostics",
+      "Riverside Family Clinic",
       "Clinic name unknown",
       "Harborview Clinic",
     ]);
     expect(within(suggested).getByText("Nudge the prospect")).toBeInTheDocument();
-    expect(within(suggested).getByText("Waiting on the prospect")).toBeInTheDocument();
+    expect(within(suggested).getByText("Demo cancelled")).toBeInTheDocument();
+    // Riverside (demo cancelled) and Harborview (quiet) both wait on the prospect.
+    expect(within(suggested).getAllByText("Waiting on the prospect")).toHaveLength(2);
   });
 
   it("accepts a suggestion as a reviewed, audited row edit, from the keyboard", async () => {

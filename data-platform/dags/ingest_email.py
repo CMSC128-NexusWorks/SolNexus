@@ -18,7 +18,11 @@ from airflow.operators.python import get_current_context
 from airflow.timetables.trigger import CronTriggerTimetable
 
 from solnexus_ingest.core.orchestration import GMAIL_BRONZE, SCHEDULE_TIMEZONE
-from solnexus_ingest.core.runs import GMAIL_INGEST, airflow_failure_callbacks
+from solnexus_ingest.core.runs import (
+    GMAIL_INGEST,
+    airflow_dag_failure_callback,
+    airflow_failure_callbacks,
+)
 
 # Hourly is the data/API contract's proposed default, pending team approval and quota validation.
 SCHEDULE = os.environ.get("GMAIL_SYNC_SCHEDULE") or "0 * * * *"
@@ -34,6 +38,11 @@ SCHEDULE = os.environ.get("GMAIL_SYNC_SCHEDULE") or "0 * * * *"
     catchup=False,
     # The master also refuses a second scan per account; this keeps Airflow from queueing runs into that 409.
     max_active_runs=1,
+    # SNX-80: a task hung in a blocking call never fails, so a stuck run would block every later one with no alert.
+    # The limit sits above the worst case with every retry used (its slowest healthy run is about 2 h, checked in
+    # tests/test_dags.py), so it only ends a stuck run. The callback then marks the run failed and sends one alert.
+    dagrun_timeout=timedelta(hours=3),
+    on_failure_callback=airflow_dag_failure_callback(GMAIL_INGEST),
     default_args={
         # Covers failures that clear with time (used-up quota, the master briefly down). Safe because a
         # rerun resumes from the master's last committed checkpoint and bronze ignores replays.

@@ -159,7 +159,7 @@ models:
         tests:
           - accepted_values:
               arguments:
-                values: ['demo_upcoming', 'demo_follow_up', 'reply_owed', 'suggest_close', 'prospect_quiet']
+                values: ['demo_upcoming', 'demo_cancelled', 'demo_follow_up', 'reply_owed', 'suggest_close', 'prospect_quiet']
       # AI insight of the lead's most recently active thread (FR-13, conversation-enrichment-v1.md). Suggestions only.
       - name: ai_summary
         description: The AI's summary of the conversation; null without a current insight.

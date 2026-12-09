@@ -1,19 +1,24 @@
 import { useState } from "react";
-import { Mail, Pencil } from "lucide-react";
+import { Mail, Pencil, RotateCcw } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { STATUS_LABELS, type LeadRow } from "@/lib/api/types";
+import { type LeadRow } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
 
 import { SUGGESTED_ACTIONS } from "./follow-up";
 import { RowEditor } from "./row-editor";
 import { UrgencyBadge } from "./insight";
+import { ReopenLead } from "./reopen-lead";
+import { statusLabel } from "./status-label";
 
 /** Keep a clinic's identity and operational context together without presenting a one-row data table. */
 export function ClinicHeaderCard({ lead }: { lead: LeadRow }) {
   const [editing, setEditing] = useState(false);
+  const [reopening, setReopening] = useState(false);
+  // An inquiry closed as lost is read-only until reopened (SNX-83): Reopen replaces Edit.
+  const closedInquiry = lead.record_type === "inquiry" && lead.status_code === "closed";
   const name = lead.clinic_name ?? lead.proposed_clinic_name ?? "Clinic name unknown";
   return (
     <Card>
@@ -29,10 +34,20 @@ export function ClinicHeaderCard({ lead }: { lead: LeadRow }) {
             {lead.contact_person || "Contact person unknown"}
           </p>
         </div>
-        <Button variant="outline" onClick={() => setEditing((value) => !value)}>
-          <Pencil aria-hidden="true" />
-          {editing ? "Close editor" : "Edit clinic"}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {lead.status_code === "closed" && (
+            <Button variant="outline" onClick={() => setReopening((value) => !value)}>
+              <RotateCcw aria-hidden="true" />
+              Reopen
+            </Button>
+          )}
+          {!closedInquiry && (
+            <Button variant="outline" onClick={() => setEditing((value) => !value)}>
+              <Pencil aria-hidden="true" />
+              {editing ? "Close editor" : "Edit clinic"}
+            </Button>
+          )}
+        </div>
       </CardHeader>
       <CardContent className="grid gap-5">
         <dl className="grid min-w-0 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -41,7 +56,7 @@ export function ClinicHeaderCard({ lead }: { lead: LeadRow }) {
               Status
             </dt>
             <dd className="break-words">
-              {lead.status_code ? STATUS_LABELS[lead.status_code] : "Unknown"}
+              {statusLabel(lead)}
               {lead.suggested_action && (
                 <div className="text-sm text-muted-foreground">
                   Suggested: {SUGGESTED_ACTIONS[lead.suggested_action].label}
@@ -130,6 +145,13 @@ export function ClinicHeaderCard({ lead }: { lead: LeadRow }) {
           </div>
         </dl>
         {editing && <RowEditor row={lead} close={() => setEditing(false)} />}
+        {reopening && (
+          <ReopenLead
+            row={lead}
+            name={lead.clinic_name ?? "Clinic name unknown"}
+            close={() => setReopening(false)}
+          />
+        )}
       </CardContent>
     </Card>
   );

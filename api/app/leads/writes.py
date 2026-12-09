@@ -8,7 +8,12 @@ must go through these functions rather than duplicate their invariants.
 """
 
 import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from sqlalchemy import bindparam, text
+from sqlalchemy.exc import IntegrityError
+from .models import ManualClinicCreate
 from app.errors import ApiError
 from .repository import FIELDS, INQUIRY_FIELDS, detail
 
@@ -19,7 +24,13 @@ AT = "COALESCE(CAST(:at AS timestamptz), now())"
 from .replay import COMPETING_REASONS, link_event, process_batch
 
 
-def lock_row(conn, kind, identity, version):
+def lock_row(conn, kind, identity, version, *, closed_inquiry=False):
+    """Lock one lead row for a versioned write; answer as the API contract does when it cannot be written.
+
+    An inquiry confirmed as a clinic is gone (404): it lives on as that clinic. One closed as lost is still listed
+    (SNX-83) but read-only until reopened (409 inquiry_closed); only reopen_inquiry passes closed_inquiry=True to lock
+    exactly those.
+    """
     # Table and key are internal constants, never interpolated user input.
     table, key = (
         ("clinics", "clinic_id")
@@ -34,8 +45,12 @@ def lock_row(conn, kind, identity, version):
         .mappings()
         .first()
     )
-    if not row or (kind == "inquiry" and row["state"] != "open"):
+    if not row or (kind == "inquiry" and row["confirmed_clinic_id"] is not None):
         raise ApiError(404, "not_found", "Lead not found")
+    if kind == "inquiry" and (row["state"] == "closed") != closed_inquiry:
+        if closed_inquiry:
+            raise ApiError(409, "inquiry_open", "This inquiry is already open.")
+        raise ApiError(409, "inquiry_closed", "This inquiry is closed. Reopen it before changing it.")
     if row["version"] != version:
         raise ApiError(
             409, "version_conflict", "This row changed. Refresh it before retrying."
@@ -91,6 +106,42 @@ def status_event(
                 outcome=outcome, lost_reason=lost_reason, at=at,
             ),
         )
+
+
+def create_manual_clinic(conn, body: ManualClinicCreate, actor, *, at=None):
+    """Persist the clinic and its initial staff evidence together; source identities remain unlinked for review."""
+    values = body.model_dump(exclude={"clinic_name"}, exclude_none=True)
+    name = body.clinic_name.strip()
+    if not name:
+        raise _field_error("clinic_name", "Clinic name is required")
+    if "email" in values:
+        values["email"] = values["email"].strip()
+    if "contact_person" in values:
+        values["contact_person"] = values["contact_person"].strip() or None
+    if "contact_number" in values:
+        values["contact_number"] = values["contact_number"].strip() or None
+    if "discovery_source" in values:
+        values["discovery_source"] = values["discovery_source"].strip() or None
+    columns = ["clinic_name", *values, "origin", "created_by"]
+    params = {**values, "clinic_name": name, "actor": actor, "at": at}
+    insert_values = [":clinic_name", *[":" + field for field in values], "'manual'", ":actor"]
+    row = conn.execute(
+        text(
+            f"INSERT INTO app.clinics ({','.join(columns)}) "
+            f"VALUES ({','.join(insert_values)}) "
+            "RETURNING clinic_id"
+        ),
+        params,
+    ).scalar_one()
+    initial = {"clinic_name": name, **values}
+    for field, value in initial.items():
+        if value is not None:
+            audit(conn, "clinic", row, field, None, value, actor, "manual_create", at=at)
+    if values.get("status_code") is not None:
+        status_event(
+            conn, row, None, values["status_code"], actor, "manual_create", "manual_create", at=at
+        )
+    return detail(conn, row)
 
 
 def _field_error(field, message):
@@ -233,6 +284,66 @@ def close_inquiry(conn, identity, body, actor, *, at=None):
         dict(id=identity, lost_reason=body.lost_reason, at=at),
     ).mappings().one()
     return dict(row, record_type="inquiry")
+
+
+def reopen_inquiry(conn, identity, body, actor, *, at=None):
+    """Reopen an inquiry closed as lost (SNX-83): it is open again, and its next close decides the outcome.
+
+    Gold reads an inquiry with no closed_at as open and takes a close's time only from the latest status event
+    (gold-analytics-v1.md, "Closing"), so clearing closed_at and writing an `inquiry_reopen` event is all the funnel
+    needs. Every changed field is audited with the staff reason, in the request's transaction.
+
+    One open inquiry per sender (partial unique index lead_inquiries_open_source_identity_key): if the prospect wrote
+    again after the close, the sync already opened a new inquiry for them, and reopening this one is refused with that
+    inquiry's id so staff can go to it.
+    """
+    old, _, _ = lock_row(conn, "inquiry", identity, body.version, closed_inquiry=True)
+    if old["external_participant_id"] is not None:
+        other = conn.execute(
+            text("""SELECT inquiry_id FROM app.lead_inquiries WHERE state='open' AND source_channel=:channel
+          AND source_account_id=:account AND external_participant_id=:participant"""),
+            dict(
+                channel=old["source_channel"],
+                account=old["source_account_id"],
+                participant=old["external_participant_id"],
+            ),
+        ).scalar()
+        if other is not None:
+            raise _open_inquiry_exists(other)
+    follow_up = body.next_action_date or datetime.now(ZoneInfo("Asia/Manila")).date()
+    new = dict(
+        status_code=body.status_code, close_outcome=None, lost_reason=None, next_action_date=follow_up
+    )
+    for field, value in new.items():
+        if old[field] != value:
+            audit(conn, "inquiry", identity, field, old[field], value, actor, body.reason, at=at)
+    status_event(
+        conn, identity, old["status_code"], body.status_code, actor, "inquiry_reopen", body.reason,
+        kind="inquiry", at=at,
+    )
+    try:
+        # A savepoint, so a sender's inquiry opened by a concurrent sync turns into the same 409, not a failed request.
+        with conn.begin_nested():
+            conn.execute(
+                text("""UPDATE app.lead_inquiries SET version=version+1, state='open', closed_at=NULL,
+              status_code=:status_code, close_outcome=NULL, lost_reason=NULL, next_action_date=:next_action_date
+              WHERE inquiry_id=:id"""),
+                dict(id=identity, status_code=body.status_code, next_action_date=follow_up),
+            )
+    except IntegrityError as error:
+        if "lead_inquiries_open_source_identity_key" not in str(error):
+            raise
+        raise _open_inquiry_exists(None) from None
+    return detail(conn, identity)
+
+
+def _open_inquiry_exists(other):
+    return ApiError(
+        409,
+        "open_inquiry_exists",
+        "This sender already has an open inquiry. Work on that one instead.",
+        [{"field": "inquiry_id", "reason": str(other)}] if other else None,
+    )
 
 
 def confirm(conn, identity, body, actor, *, at=None):

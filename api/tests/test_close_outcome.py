@@ -105,9 +105,11 @@ def test_closing_an_inquiry_as_lost(db, signed_in):
     )
     [event] = events(db, inquiry_id)
     assert (event["origin"], event["outcome"], event["lost_reason"]) == ("inquiry_close", "lost", "no_response")
-    # It leaves the open lists, and a second close finds no open inquiry.
-    assert signed_in.get("/api/v1/leads/" + inquiry_id).status_code == 404
-    assert signed_in.post(path, json={"version": 2, "lost_reason": "no_response"}).status_code == 404
+    # It stays readable as a closed lead (SNX-83), and a second close is refused until it is reopened.
+    lead = signed_in.get("/api/v1/leads/" + inquiry_id).json()
+    assert (lead["status_code"], lead["close_outcome"], lead["lost_reason"]) == ("closed", "lost", "no_response")
+    again = signed_in.post(path, json={"version": 2, "lost_reason": "no_response"})
+    assert (again.status_code, again.json()["error"]["code"]) == (409, "inquiry_closed")
 
 
 def test_the_close_endpoint_checks_the_version(db, signed_in):

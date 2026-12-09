@@ -481,6 +481,94 @@ unit_tests:
         - {lead_id: '20000000-0000-4000-8000-000000000007', suggested_action: null}
         - {lead_id: '20000000-0000-4000-8000-000000000008', suggested_action: null}
 
+  - name: leads_suggest_offering_a_new_time_after_a_cancelled_demo
+    description: >
+      SNX-82, as of a pinned snapshot: a cancelled demo with nothing sent since is demo_cancelled; a rebooked one is
+      demo_upcoming; one SolTech answered after the cancellation (even at the same instant) is not; a demo held after
+      an earlier cancellation is demo_follow_up; a closed lead gets nothing; a cancellation with no start time counts.
+    model: leads
+    overrides:
+      vars:
+        as_of: '2026-12-01 00:00:00+00'
+    given:
+      - input: ref('stg_enrichment__current_thread_insights')
+        format: sql
+        rows: |
+          -- No AI insight in this scenario (FR-13 insights are covered by their own tests).
+          select null::text as source_account_id, null::text as source_thread_id, null::uuid as extraction_id,
+                 null::timestamptz as last_message_at, null::jsonb as fields, null::text as summary,
+                 null::text as topic, null::text as customer_intent, null::text as urgency,
+                 null::text as stage_signal, null::text as parser_version, null::timestamptz as created_at
+          where false
+      - input: ref('stg_app__clinics')
+        format: sql
+        rows: |
+          select c.clinic_id::uuid, c.clinic_name::text, null::text as contact_person, null::text as person_spoken_to,
+                 null::text as calling_notes, null::text as contact_number, null::text as email,
+                 null::text as region, null::text as province, null::text as municipality, null::text as address,
+                 c.status_code::text, null::date as next_action_date, null::text as next_step,
+                 null::text as point_person, null::text as discovery_source, 'manual'::text as origin, 1 as version
+          from (values
+              ('21000000-0000-4000-8000-000000000001', 'Cancelled Clinic', 'awaiting_demo'),
+              ('21000000-0000-4000-8000-000000000002', 'Rebooked Clinic', 'awaiting_demo'),
+              ('21000000-0000-4000-8000-000000000003', 'Answered Clinic', 'awaiting_demo'),
+              ('21000000-0000-4000-8000-000000000004', 'Held Later Clinic', 'awaiting_demo'),
+              ('21000000-0000-4000-8000-000000000005', 'Closed Cancelled Clinic', 'closed'),
+              ('21000000-0000-4000-8000-000000000006', 'Untimed Clinic', 'awaiting_demo'),
+              ('21000000-0000-4000-8000-000000000007', 'Same Instant Clinic', 'awaiting_demo')
+          ) as c(clinic_id, clinic_name, status_code)
+      - input: ref('stg_app__lead_inquiries')
+        format: sql
+        rows: |
+          select null::uuid as inquiry_id, null::text as source_channel, null::text as source_account_id,
+                 null::text as external_participant_id, null::text as clinic_name_state, null::text as contact_person,
+                 null::text as contact_number, null::text as email, null::text as status_code,
+                 null::date as next_action_date, null::text as next_step, null::text as calling_notes,
+                 null::text as state, null::int as version
+          where false
+      - input: ref('interactions')
+        rows:
+          - {is_linked: true, clinic_id: '21000000-0000-4000-8000-000000000001', direction: outbound, event_at: '2026-11-20 00:00:00+00'}
+          # Answered: SolTech wrote the day after the cancellation; no answer for 4 days, so only a nudge
+          - {is_linked: true, clinic_id: '21000000-0000-4000-8000-000000000003', direction: outbound, event_at: '2026-11-27 00:00:00+00'}
+          # Held later: SolTech's last message was before the 11-25 demo
+          - {is_linked: true, clinic_id: '21000000-0000-4000-8000-000000000004', direction: outbound, event_at: '2026-11-20 00:00:00+00'}
+          # Same instant: SolTech wrote exactly when the cancellation arrived
+          - {is_linked: true, clinic_id: '21000000-0000-4000-8000-000000000007', direction: outbound, event_at: '2026-11-26 00:00:00+00'}
+      - input: ref('meetings')
+        rows:
+          - {meeting_id: '62000000-0000-4000-8000-000000000001', record_type: clinic, lead_id: '21000000-0000-4000-8000-000000000001', status: cancelled, starts_at: '2026-11-28 02:00:00+00', last_changed_at: '2026-11-26 00:00:00+00', is_calendly: true}
+          # Rebooked: Calendly cancels the old event and books a new one
+          - {meeting_id: '62000000-0000-4000-8000-000000000002', record_type: clinic, lead_id: '21000000-0000-4000-8000-000000000002', status: cancelled, starts_at: '2026-11-28 02:00:00+00', last_changed_at: '2026-11-26 00:00:00+00', is_calendly: true}
+          - {meeting_id: '62000000-0000-4000-8000-000000000003', record_type: clinic, lead_id: '21000000-0000-4000-8000-000000000002', status: scheduled, starts_at: '2026-12-05 02:00:00+00', last_changed_at: '2026-11-26 00:00:00+00', is_calendly: true}
+          - {meeting_id: '62000000-0000-4000-8000-000000000004', record_type: clinic, lead_id: '21000000-0000-4000-8000-000000000003', status: cancelled, starts_at: '2026-11-28 02:00:00+00', last_changed_at: '2026-11-26 00:00:00+00', is_calendly: true}
+          # Held later: cancelled on 11-08 for 11-10, then a demo held on 11-25
+          - {meeting_id: '62000000-0000-4000-8000-000000000005', record_type: clinic, lead_id: '21000000-0000-4000-8000-000000000004', status: cancelled, starts_at: '2026-11-10 02:00:00+00', last_changed_at: '2026-11-08 00:00:00+00', is_calendly: true}
+          - {meeting_id: '62000000-0000-4000-8000-000000000006', record_type: clinic, lead_id: '21000000-0000-4000-8000-000000000004', status: scheduled, starts_at: '2026-11-25 02:00:00+00', last_changed_at: '2026-11-08 00:00:00+00', is_calendly: true}
+          - {meeting_id: '62000000-0000-4000-8000-000000000007', record_type: clinic, lead_id: '21000000-0000-4000-8000-000000000005', status: cancelled, starts_at: '2026-11-28 02:00:00+00', last_changed_at: '2026-11-26 00:00:00+00', is_calendly: true}
+          - {meeting_id: '62000000-0000-4000-8000-000000000008', record_type: clinic, lead_id: '21000000-0000-4000-8000-000000000006', status: cancelled, starts_at: null, last_changed_at: '2026-11-26 00:00:00+00', is_calendly: false}
+          - {meeting_id: '62000000-0000-4000-8000-000000000009', record_type: clinic, lead_id: '21000000-0000-4000-8000-000000000007', status: cancelled, starts_at: '2026-11-28 02:00:00+00', last_changed_at: '2026-11-26 00:00:00+00', is_calendly: true}
+      - input: ref('stg_bronze__raw_calendar_events')
+        format: sql
+        rows: |
+          select null::uuid as raw_calendar_event_id, null::text as source_account_id,
+                 null::text as source_calendar_id, null::text as source_event_id, null::text as source_etag,
+                 null::timestamptz as source_updated_at, null::timestamptz as source_created_at,
+                 null::text as event_status,
+                 null::text as external_participant_id, null::timestamptz as starts_at, null::timestamptz as ends_at,
+                 null::text as event_timezone, null::timestamptz as ingested_at, null::boolean as is_calendly,
+                 null::text as form_clinic_name, null::text as form_invitee_name, null::text as form_contact_number
+          where false
+    expect:
+      rows:
+        - {lead_id: '21000000-0000-4000-8000-000000000001', suggested_action: demo_cancelled}
+        - {lead_id: '21000000-0000-4000-8000-000000000002', suggested_action: demo_upcoming}
+        - {lead_id: '21000000-0000-4000-8000-000000000003', suggested_action: prospect_quiet}
+        - {lead_id: '21000000-0000-4000-8000-000000000004', suggested_action: demo_follow_up}
+        - {lead_id: '21000000-0000-4000-8000-000000000005', suggested_action: null}
+        - {lead_id: '21000000-0000-4000-8000-000000000006', suggested_action: demo_cancelled}
+        - {lead_id: '21000000-0000-4000-8000-000000000007', suggested_action: prospect_quiet}
+
   - name: leads_suggested_actions_follow_the_thresholds
     description: >
       The same leads with SolTech's thresholds changed (reply owed after 48 hours, quiet after 1 day, suggest closing

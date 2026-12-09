@@ -79,7 +79,12 @@ export type ClinicNameState = "confirmed" | "unknown";
 export type Intent = "demo_booked" | "email_inquiry";
 export type WaitingOn = "soltech" | "prospect";
 export type SuggestedAction =
-  "demo_upcoming" | "demo_follow_up" | "reply_owed" | "suggest_close" | "prospect_quiet";
+  | "demo_upcoming"
+  | "demo_cancelled"
+  | "demo_follow_up"
+  | "reply_owed"
+  | "suggest_close"
+  | "prospect_quiet";
 
 /** One row in Due today, Needs clinic name or All leads. */
 export interface LeadRow {
@@ -121,6 +126,8 @@ export interface LeadRow {
   province?: string | null;
   municipality?: string | null;
   address?: string | null;
+  /** Staff-entered channel/source for a manually created outbound clinic. */
+  discovery_source?: string | null;
   // --- SNX-74, docs/contracts/google-calendar-v1.md "API and dashboard" ---
   /** UTC instant of the next non-cancelled meeting; read live, so a revoked identity link hides it at once. */
   next_meeting_at?: string | null;
@@ -140,7 +147,10 @@ export interface LeadRow {
   insight?: LeadInsight | null;
 }
 
-/** What `POST /inquiries/{id}/close` returns: the inquiry left the open lists, so there is no lead row to show. */
+/**
+ * What `POST /inquiries/{id}/close` returns. The inquiry leaves the open-work lists but stays in All leads as a closed
+ * lead (SNX-83); read its row from `GET /leads/{id}`.
+ */
 export interface ClosedInquiry {
   lead_id: string;
   record_type: "inquiry";
@@ -150,6 +160,18 @@ export interface ClosedInquiry {
   close_outcome: "lost";
   lost_reason: LostReason;
   closed_at: string;
+}
+
+/**
+ * `POST /inquiries/{id}/reopen` (SNX-83): reopen an inquiry closed as lost. The reason is required; the status defaults
+ * to follow-up needed and the follow-up date to today (Manila). Answers the reopened lead row, or `409
+ * open_inquiry_exists` with the sender's open inquiry id in `details[0].reason`.
+ */
+export interface InquiryReopen {
+  version: number;
+  reason: string;
+  status_code?: Exclude<StatusCode, "closed">;
+  next_action_date?: string;
 }
 
 /** One calendar meeting of a lead (GET /leads/{lead_id}/meetings). No titles, guests, links or addresses. */

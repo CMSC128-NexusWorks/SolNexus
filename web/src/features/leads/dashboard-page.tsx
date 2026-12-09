@@ -2,7 +2,7 @@ import { useLeads, useDueLeads, useNeedsName } from "./queries";
 import { Input } from "@/components/ui/input";
 import { FieldSelect } from "./field-select";
 import { PipelineWarning } from "./pipeline-warning";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { STATUS_LABELS, type StatusCode } from "@/lib/api/types";
 import { Button } from "@/components/ui/button";
 import { DataState } from "./data-state";
@@ -88,6 +88,9 @@ export function DashboardPage() {
           {new Date().toLocaleDateString("en-PH", { timeZone: "Asia/Manila", dateStyle: "full" })}
         </p>
         <h1 className="text-3xl font-semibold">Clinics to call today</h1>
+        <Button asChild className="mt-3">
+          <Link to="/leads/new">Add clinic</Link>
+        </Button>
       </header>
       <PipelineWarning />
       <LeadSection title="Due today" mode="due" />

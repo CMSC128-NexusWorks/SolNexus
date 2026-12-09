@@ -40,6 +40,7 @@ function daysAhead(days: number, hour = 2) {
 const clinicId = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 export const BOOKING_INQUIRY_ID = "70000000-0000-4000-8000-000000000002";
+export const CLOSED_INQUIRY_ID = "70000000-0000-4000-8000-000000000003";
 export const BOOKING_EVENT_ID = "51000000-0000-4000-8000-000000000001";
 
 export const MOCK_LEADS: LeadRow[] = [
@@ -77,6 +78,10 @@ export const MOCK_LEADS: LeadRow[] = [
     last_contact_at: daysAgo(7),
     channels: ["gmail"],
     version: 1,
+    // SNX-82: they cancelled their demo two days ago and SolTech has not written since.
+    intent: "demo_booked",
+    waiting_on: "prospect",
+    suggested_action: "demo_cancelled",
   },
   {
     lead_id: clinicId(3),
@@ -222,10 +227,44 @@ export const MOCK_LEADS: LeadRow[] = [
     proposed_contact_number: "0921 000 0606",
     proposal_source: "booking_form",
   },
+  // SNX-83: an inquiry closed as lost (it went quiet). It stays in All leads under Closed, read-only until reopened.
+  {
+    lead_id: CLOSED_INQUIRY_ID,
+    record_type: "inquiry",
+    clinic_id: null,
+    clinic_name: null,
+    clinic_name_state: "unknown",
+    contact_person: null,
+    contact_number: null,
+    email: "quietlead@example.test",
+    status_code: "closed",
+    close_outcome: "lost",
+    lost_reason: "no_response",
+    next_action: null,
+    next_action_date: null,
+    last_contact_at: daysAgo(40),
+    channels: ["gmail"],
+    version: 2,
+  },
 ];
 
 /** Meetings per lead, in the API's order: upcoming first, then the rest latest first. */
 export const MOCK_MEETINGS: Record<string, Meeting[]> = {
+  [clinicId(2)]: [
+    {
+      meeting_id: "60000000-0000-4000-8000-000000000005",
+      status: "cancelled",
+      starts_at: daysAhead(1),
+      ends_at: daysAhead(1, 1),
+      event_timezone: "Asia/Manila",
+      booked_at: daysAgo(10),
+      last_changed_at: daysAgo(2),
+      reschedule_count: 0,
+      is_calendly: true,
+      booking_event_id: null,
+      proposed_clinic_name: null,
+    },
+  ],
   [clinicId(3)]: [
     {
       meeting_id: "60000000-0000-4000-8000-000000000003",

@@ -2,6 +2,7 @@ import { apiDownload, apiFetch } from "./client";
 import type {
   ClinicMatchesPage,
   ClosedInquiry,
+  InquiryReopen,
   LostReason,
   HistoryPage,
   LeadRow,
@@ -14,6 +15,22 @@ import type {
 export function getLeads(query: LeadsQuery = {}) {
   return apiFetch<LeadsPage>("/leads", { query: { ...query } });
 }
+
+export type ManualClinic = Pick<LeadRow, "clinic_name"> &
+  Partial<
+    Pick<
+      LeadRow,
+      | "contact_person"
+      | "contact_number"
+      | "email"
+      | "status_code"
+      | "next_action_date"
+      | "discovery_source"
+    >
+  >;
+/** Create an outbound lead; this does not establish any email or calendar identity mapping. */
+export const createClinic = (body: ManualClinic) =>
+  apiFetch<LeadRow>("/clinics", { method: "POST", body });
 
 export function getDueLeads(cursor?: string, date?: string) {
   return apiFetch<LeadsPage>("/leads/due", { query: { cursor, date } });
@@ -59,6 +76,12 @@ export const closeInquiry = (row: LeadRow, lostReason: LostReason, reason: strin
   apiFetch<ClosedInquiry>(`/inquiries/${row.lead_id}/close`, {
     method: "POST",
     body: { version: row.version, lost_reason: lostReason, reason },
+  });
+/** Reopen an inquiry closed as lost (SNX-83). A closed clinic reopens through `updateLead` with an open status. */
+export const reopenInquiry = (row: LeadRow, changes: Omit<InquiryReopen, "version">) =>
+  apiFetch<LeadRow>(`/inquiries/${row.lead_id}/reopen`, {
+    method: "POST",
+    body: { ...changes, version: row.version },
   });
 interface ConfirmationBase {
   version: number;

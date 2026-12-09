@@ -7,6 +7,7 @@ import type {
   ClosedInquiry,
   FieldReviewResolution,
   HistoryPage,
+  InquiryReopen,
   ImportDecisionRequest,
   ImportResult,
   LeadRow,
@@ -271,7 +272,12 @@ export const handlers = [
     const failure = await readFailure();
     if (failure) return failure;
     return HttpResponse.json(
-      page(MOCK_LEADS.filter((r) => r.record_type === "inquiry" && !r.next_action_date)),
+      // Open work only: an inquiry closed as lost is no longer waiting for its name (SNX-83).
+      page(
+        MOCK_LEADS.filter(
+          (r) => r.record_type === "inquiry" && !r.next_action_date && r.status_code !== "closed",
+        ),
+      ),
     );
   }),
   // Suggested follow-ups (SNX-75): rows with a suggestion, in the lead follow-up contract's rule order.
@@ -282,6 +288,7 @@ export const handlers = [
     if (failure) return failure;
     const order = [
       "demo_upcoming",
+      "demo_cancelled",
       "demo_follow_up",
       "reply_owed",
       "suggest_close",
@@ -314,6 +321,51 @@ export const handlers = [
     return row ? HttpResponse.json(row) : error(404, "not_found", "Lead not found");
   }),
 
+  // Manual clinic creation mirrors the authenticated SNX-48 route while keeping records synthetic and tab-local.
+  http.post(api("/clinics"), async ({ request }) => {
+    if (!mockSessionUser()) return unauthorized();
+    const failure = await readFailure();
+    if (failure) return failure;
+    const body = (await request.json()) as {
+      clinic_name?: string;
+      contact_person?: string | null;
+      contact_number?: string | null;
+      email?: string | null;
+      status_code?: StatusCode | null;
+      next_action_date?: string | null;
+      discovery_source?: string | null;
+    };
+    if (!body.clinic_name?.trim()) return validation("clinic_name", "Clinic name is required");
+    if (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email))
+      return validation("email", "Enter a valid email address");
+    if (
+      body.status_code &&
+      !"contacted proposal_sent awaiting_demo follow_up_needed"
+        .split(" ")
+        .includes(body.status_code)
+    )
+      return validation("status_code", "Choose an open clinic status");
+    const leadId = crypto.randomUUID();
+    const row: LeadRow = {
+      lead_id: leadId,
+      clinic_id: leadId,
+      record_type: "clinic",
+      clinic_name: body.clinic_name.trim(),
+      clinic_name_state: "confirmed",
+      contact_person: body.contact_person?.trim() || null,
+      contact_number: body.contact_number?.trim() || null,
+      email: body.email?.trim() || null,
+      status_code: body.status_code ?? null,
+      next_action_date: body.next_action_date ?? null,
+      discovery_source: body.discovery_source?.trim() || null,
+      version: 1,
+      pending_projection: true,
+      channels: [],
+    };
+    MOCK_LEADS.push(row);
+    return HttpResponse.json(row, { status: 201 });
+  }),
+
   ...(["clinics", "inquiries"] as const).map((kind) =>
     http.patch(api(`/${kind}/:id`), async ({ params, request }) => {
       if (!mockSessionUser()) return unauthorized();
@@ -322,6 +374,12 @@ export const handlers = [
           r.lead_id === params.id && r.record_type === (kind === "clinics" ? "clinic" : "inquiry"),
       );
       if (!row) return error(404, "not_found", "Lead not found");
+      if (kind === "inquiries" && row.status_code === "closed")
+        return error(
+          409,
+          "inquiry_closed",
+          "This inquiry is closed. Reopen it before changing it.",
+        );
       const body = (await request.json()) as Partial<LeadRow> & { reason?: string };
       if (!Number.isInteger(body.version) || (body.version ?? 0) < 1)
         return validation("version", "A positive version is required");
@@ -409,6 +467,9 @@ export const handlers = [
       );
       if (changes.length) {
         for (const [field, value] of changes) Object.assign(row, { [field]: value });
+        // As the API: a lead that leaves "closed" has no outcome until it closes again.
+        if (row.status_code !== "closed")
+          Object.assign(row, { close_outcome: null, lost_reason: null });
         row.version += 1;
         row.pending_projection = true;
       }
@@ -416,25 +477,37 @@ export const handlers = [
     }),
   ),
 
-  // Close an inquiry as lost: it leaves the mock's open lists, as it leaves the API's.
+  // Close an inquiry as lost: like the API, it leaves the open-work lists but stays in All leads (SNX-83).
   http.post<{ id: string }, { version?: number; lost_reason?: LostReason; reason?: string }>(
     api("/inquiries/:id/close"),
     async ({ params, request }) => {
       if (!mockSessionUser()) return unauthorized();
       const body = await request.json();
-      const index = MOCK_LEADS.findIndex(
+      const inquiry = MOCK_LEADS.find(
         (r) => r.lead_id === params.id && r.record_type === "inquiry",
       );
-      if (index < 0) return error(404, "not_found", "Lead not found");
-      const inquiry = MOCK_LEADS[index];
+      if (!inquiry) return error(404, "not_found", "Lead not found");
+      if (inquiry.status_code === "closed")
+        return error(
+          409,
+          "inquiry_closed",
+          "This inquiry is closed. Reopen it before changing it.",
+        );
       if (body.version !== inquiry.version)
         return error(409, "version_conflict", "This row changed. Refresh before retrying.");
       if (!body.lost_reason) return validation("lost_reason", "Say why the lead was lost");
-      MOCK_LEADS.splice(index, 1);
+      Object.assign(inquiry, {
+        version: inquiry.version + 1,
+        status_code: "closed",
+        close_outcome: "lost",
+        lost_reason: body.lost_reason,
+        next_action: null,
+        suggested_action: null,
+      } satisfies Partial<LeadRow>);
       return HttpResponse.json({
         lead_id: inquiry.lead_id,
         record_type: "inquiry",
-        version: inquiry.version + 1,
+        version: inquiry.version,
         state: "closed",
         status_code: "closed",
         close_outcome: "lost",
@@ -442,6 +515,57 @@ export const handlers = [
         closed_at: new Date().toISOString(),
         // `satisfies` makes the typechecker hold this mock to the API's response shape.
       } satisfies ClosedInquiry);
+    },
+  ),
+
+  // Reopen an inquiry closed as lost (SNX-83), with the API's rules: a reason, an open status, the version, and one
+  // open inquiry per sender (the mock has no source identity, so the email stands in for it).
+  http.post<{ id: string }, Partial<InquiryReopen>>(
+    api("/inquiries/:id/reopen"),
+    async ({ params, request }) => {
+      if (!mockSessionUser()) return unauthorized();
+      const body = await request.json();
+      const inquiry = MOCK_LEADS.find(
+        (r) => r.lead_id === params.id && r.record_type === "inquiry",
+      );
+      if (!inquiry) return error(404, "not_found", "Lead not found");
+      if (inquiry.status_code !== "closed")
+        return error(409, "inquiry_open", "This inquiry is already open.");
+      if (body.version !== inquiry.version)
+        return error(409, "version_conflict", "This row changed. Refresh before retrying.");
+      if (!body.reason?.trim()) return validation("reason", "Say why the inquiry is reopened");
+      const status = body.status_code ?? "follow_up_needed";
+      if ((status as string) === "closed")
+        return validation("status_code", "Choose an open status");
+      const other = MOCK_LEADS.find(
+        (r) =>
+          r.record_type === "inquiry" &&
+          r.lead_id !== inquiry.lead_id &&
+          r.status_code !== "closed" &&
+          r.email !== null &&
+          r.email === inquiry.email,
+      );
+      if (other)
+        return HttpResponse.json<ApiErrorBody>(
+          {
+            error: {
+              code: "open_inquiry_exists",
+              message: "This sender already has an open inquiry. Work on that one instead.",
+              details: [{ field: "inquiry_id", reason: other.lead_id }],
+            },
+          },
+          { status: 409 },
+        );
+      Object.assign(inquiry, {
+        version: inquiry.version + 1,
+        status_code: status,
+        close_outcome: null,
+        lost_reason: null,
+        next_action_date: body.next_action_date ?? businessDate(),
+        next_action: "request_clinic_name",
+        pending_projection: true,
+      } satisfies Partial<LeadRow>);
+      return HttpResponse.json(inquiry);
     },
   ),
 
@@ -592,12 +716,15 @@ export const handlers = [
       const failure = await readFailure();
       if (failure) return failure;
       const { clinicId } = params;
-      if (!MOCK_LEADS.some((lead) => lead.lead_id === clinicId)) {
+      const lead = MOCK_LEADS.find((row) => row.lead_id === clinicId);
+      if (!lead) {
         return error(404, "not_found", "Lead not found");
       }
+      // As the API: messages link to open inquiries only, so a closed inquiry shows none until it is reopened.
+      const closedInquiry = lead.record_type === "inquiry" && lead.status_code === "closed";
       return HttpResponse.json({
         clinic_id: clinicId,
-        items: MOCK_HISTORY[clinicId] ?? [],
+        items: closedInquiry ? [] : (MOCK_HISTORY[clinicId] ?? []),
         next_cursor: null,
       });
     },

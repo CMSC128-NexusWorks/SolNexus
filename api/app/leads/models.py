@@ -51,6 +51,26 @@ class RowEdit(BaseModel):
         return value
 
 
+class ManualClinicCreate(BaseModel):
+    """Fields staff may know when adding an outbound clinic before any conversation exists."""
+
+    model_config = ConfigDict(extra="forbid", str_max_length=MAX_TEXT_LENGTH)
+    clinic_name: str = Field(min_length=1, max_length=300)
+    contact_person: str | None = None
+    contact_number: str | None = None
+    email: str | None = None
+    status_code: Literal["contacted", "proposal_sent", "awaiting_demo", "follow_up_needed"] | None = None
+    next_action_date: date | None = None
+    discovery_source: str | None = Field(default=None, max_length=300)
+
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, value):
+        if value is not None and not EMAIL_PATTERN.fullmatch(value):
+            raise ValueError("Enter a valid email address")
+        return value
+
+
 class Confirmation(BaseModel):
     """Staff-reviewed evidence is mandatory; an initial contact alone cannot confirm.
 
@@ -81,3 +101,24 @@ class InquiryClose(BaseModel):
     version: int = Field(ge=1)
     lost_reason: LostReason
     reason: str | None = None
+
+
+class InquiryReopen(BaseModel):
+    """Reopen an inquiry closed as lost (SNX-83): it returns to the open lists, its outcome cleared.
+
+    The reason is required: a reopen undoes a recorded loss, so the audit says why. The status may be any open one
+    (default follow-up needed), and the follow-up date defaults to today in Manila, so the lead lands in Due today.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_max_length=MAX_TEXT_LENGTH)
+    version: int = Field(ge=1)
+    reason: str = Field(min_length=1)
+    status_code: Literal["contacted", "proposal_sent", "awaiting_demo", "follow_up_needed"] = "follow_up_needed"
+    next_action_date: date | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("Say why the inquiry is reopened")
+        return value
