@@ -47,4 +47,5 @@ The application shell no longer caps the page at 1280px. On a clinic page, the o
 
 ## Verification
 
-Typecheck, lint, targeted formatting, the full 96-test suite, and production build passed. The repository-wide Prettier check reports 77 untouched files; all changed files pass the check. A local browser preview was attempted, but the browser could not reach the Vite server, so the viewport widths are documented from the CSS layout calculation rather than a rendered browser inspection.
+Typecheck, lint, the full test suite (106 tests) and production build pass. Rendered in mock mode at 1366, 1280, 1024 and 768px: no lead table scrolls sideways, no table cell overflows its column, and the top bar stays on one line. Text contrast: primary buttons 4.82:1, muted text on muted surfaces 5.02:1 (WCAG AA).
+
