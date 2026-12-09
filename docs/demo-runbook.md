@@ -37,7 +37,7 @@ true, and up to six days may separate the last data from today. The live moment 
 | Minute | Show | Say |
 |---|---|---|
 | 0:00 | Slide: the old spreadsheet and two inboxes | "SolTech's leads lived in a spreadsheet and two inboxes. Replies were slow, and email inquiries went quiet without anyone noticing." |
-| 0:45 | Run `python3 demo/live_moment.py`, then open **Due today** | "A new clinic is emailing SolTech right now." Within about a minute it appears as *Clinic name unknown*, with its AI summary if Gemini is on. |
+| 0:45 | Run `python3 demo/live_moment.py`, then look at **Needs clinic name** | "A new clinic is emailing SolTech right now." Within about a minute it appears there as *Clinic name unknown*, with its AI summary if Gemini is on. It has no follow-up date yet, so it is not in Due today. |
 | 1:45 | Run `python3 demo/live_moment.py --booking` | "She books a demo through Calendly." The same lead now has a demo booked, and the clinic name is proposed from the booking form. |
 | 2:30 | **Analytics** → KPI tiles | "Thirty-day numbers, each compared with the 30 days before, in words: better or worse." |
 | 3:15 | Funnel and its *Biggest leak* | "Of every lead that contacts us, this is how many book a demo, hold it, get a proposal and sign. This step loses the most." |
@@ -63,6 +63,7 @@ alert arrives after the last retry, and none arrives for the retries before it. 
 | No AI summaries | `GEMINI_API_KEY` is not set, or the free tier's quota ran out. Say so: it is an optional layer, and the rules-based follow-ups still work. |
 | No alert email | The final retry has not happened yet (20-25 minutes after the break). Check the `ingest_email` run in Airflow: its task should be *up for retry*. |
 | The mock's health shows `"dataset": "synthetic_soltech"` | A test command (`docker compose --profile test run …`) recreated the shared mock container with the default settings, which also clears an injected fault. Run `docker compose -f compose.yaml -f compose.mock.yaml -f compose.demo.yaml --profile mock up -d`. Don't run the test services while the demo is up. |
+| The dashboard shows `Can't resolve '@fontsource-…'` (or another package) | The `web_node_modules` volume predates a `package.json` change. Run `docker compose run --rm --no-deps web npm install`, then `docker compose restart web`. |
 | Anything else | Rerun `demo/bootstrap.sh`: it skips what is done. |
 
 ## Start again from zero
