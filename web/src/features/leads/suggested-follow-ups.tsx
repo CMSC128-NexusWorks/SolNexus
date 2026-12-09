@@ -59,11 +59,11 @@ export function SuggestedFollowUps() {
             <TableHeader className="bg-muted">
               <TableRow>
                 {[
-                  ["Clinic / contact", "w-[24%]"],
+                  ["Clinic / contact", "w-[22%]"],
                   ["Suggestion", "w-[24%]"],
-                  ["Next", "w-[22%]"],
+                  ["Next", "w-[21%]"],
                   ["Last contact", "w-[15%]"],
-                  ["Actions", "w-[15%]"],
+                  ["Actions", "w-[18%]"],
                 ].map(([h, width]) => (
                   <TableHead scope="col" key={h} className={`p-3 ${width}`}>
                     {h}
@@ -79,7 +79,7 @@ export function SuggestedFollowUps() {
                 return (
                   <Fragment key={row.lead_id}>
                     <TableRow className="border-t align-top">
-                      <TableCell className="p-3 break-words">
+                      <TableCell className="p-3 break-words whitespace-normal">
                         <Link
                           className="font-medium underline underline-offset-4"
                           to={`/leads/${row.lead_id}`}
@@ -93,14 +93,14 @@ export function SuggestedFollowUps() {
                         {row.contact_person && <div>{row.contact_person}</div>}
                         <UrgencyBadge insight={row.insight} />
                       </TableCell>
-                      <TableCell className="p-3 break-words">
+                      <TableCell className="p-3 break-words whitespace-normal">
                         <div className="font-medium">{SUGGESTED_ACTIONS[action].label}</div>
                         <div className="text-muted-foreground">{SUGGESTED_ACTIONS[action].why}</div>
                         <div className="mt-1 text-muted-foreground">
                           {row.waiting_on ? WAITING_ON_LABELS[row.waiting_on] : "—"}
                         </div>
                       </TableCell>
-                      <TableCell className="p-3 break-words">
+                      <TableCell className="p-3 break-words whitespace-normal">
                         <div>{row.next_step ?? "No next step"}</div>
                         <div className="mt-1 font-mono text-xs">
                           Follow up on: {row.next_action_date ?? "Not scheduled"}
@@ -111,7 +111,7 @@ export function SuggestedFollowUps() {
                             : "No meeting booked"}
                         </div>
                       </TableCell>
-                      <TableCell className="p-3 break-words">
+                      <TableCell className="p-3 break-words whitespace-normal">
                         {row.last_contact_at
                           ? new Date(row.last_contact_at).toLocaleString("en-PH", {
                               timeZone: "Asia/Manila",
@@ -128,7 +128,7 @@ export function SuggestedFollowUps() {
                             : "No channel recorded"}
                         </div>
                       </TableCell>
-                      <TableCell className="p-3 break-words">
+                      <TableCell className="p-3 break-words whitespace-normal">
                         <Button
                           variant="outline"
                           aria-label={`Accept suggestion for ${name}`}

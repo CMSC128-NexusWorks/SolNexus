@@ -45,9 +45,9 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
         <TableHeader className="bg-muted">
           <TableRow>
             {[
-              ["Clinic / contact", "w-[25%]"],
-              ["Status", "w-[15%]"],
-              ["Next", "w-[27%]"],
+              ["Clinic / contact", "w-[23%]"],
+              ["Status", "w-[18%]"],
+              ["Next", "w-[26%]"],
               ["Last contact", "w-[18%]"],
               ["Actions", "w-[15%]"],
             ].map(([h, width]) => (
@@ -61,7 +61,7 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
           {rows.map((row) => (
             <Fragment key={row.lead_id}>
               <TableRow className="border-t align-top">
-                <TableCell className="p-3 break-words">
+                <TableCell className="p-3 break-words whitespace-normal">
                   <Link
                     className="font-medium underline underline-offset-4"
                     to={`/leads/${row.lead_id}`}
@@ -80,7 +80,7 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                   {row.email && <div>{row.email}</div>}
                   {row.pending_projection && <small>Staff changes pending sync</small>}
                 </TableCell>
-                <TableCell className="p-3 break-words">
+                <TableCell className="p-3 break-words whitespace-normal">
                   {statusLabel(row)}
                   {row.latest_topic && (
                     <div className="mt-1 text-muted-foreground" aria-label="Suggested topic">
@@ -94,7 +94,7 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                   )}
                   <UrgencyBadge insight={row.insight} />
                 </TableCell>
-                <TableCell className="p-3 break-words">
+                <TableCell className="p-3 break-words whitespace-normal">
                   <div>{row.next_step ?? "No next step"}</div>
                   <div className="mt-1 font-mono text-xs">
                     Follow up on: {row.next_action_date ?? "Not scheduled"}
@@ -105,7 +105,7 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                       : "No meeting booked"}
                   </div>
                 </TableCell>
-                <TableCell className="p-3 break-words">
+                <TableCell className="p-3 break-words whitespace-normal">
                   {row.last_contact_at
                     ? new Date(row.last_contact_at).toLocaleString("en-PH", {
                         timeZone: "Asia/Manila",
@@ -132,7 +132,7 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                       )}
                   </div>
                 </TableCell>
-                <TableCell className="p-3 break-words">
+                <TableCell className="p-3 break-words whitespace-normal">
                   {!closedInquiry(row) && (
                     <Button variant="outline" size="sm" onClick={() => setEditing(row.lead_id)}>
                       <Pencil aria-hidden="true" />
