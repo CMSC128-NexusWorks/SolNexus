@@ -20,7 +20,13 @@ AT = "COALESCE(CAST(:at AS timestamptz), now())"
 from .replay import COMPETING_REASONS, link_event, process_batch
 
 
-def lock_row(conn, kind, identity, version):
+def lock_row(conn, kind, identity, version, *, closed_inquiry=False):
+    """Lock one lead row for a versioned write; answer as the API contract does when it cannot be written.
+
+    An inquiry confirmed as a clinic is gone (404): it lives on as that clinic. One closed as lost is still listed
+    (SNX-83) but read-only until reopened (409 inquiry_closed); only reopen_inquiry passes closed_inquiry=True to lock
+    exactly those.
+    """
     # Table and key are internal constants, never interpolated user input.
     table, key = (
         ("clinics", "clinic_id")
@@ -35,8 +41,12 @@ def lock_row(conn, kind, identity, version):
         .mappings()
         .first()
     )
-    if not row or (kind == "inquiry" and row["state"] != "open"):
+    if not row or (kind == "inquiry" and row["confirmed_clinic_id"] is not None):
         raise ApiError(404, "not_found", "Lead not found")
+    if kind == "inquiry" and (row["state"] == "closed") != closed_inquiry:
+        if closed_inquiry:
+            raise ApiError(409, "inquiry_open", "This inquiry is already open.")
+        raise ApiError(409, "inquiry_closed", "This inquiry is closed. Reopen it before changing it.")
     if row["version"] != version:
         raise ApiError(
             409, "version_conflict", "This row changed. Refresh it before retrying."
