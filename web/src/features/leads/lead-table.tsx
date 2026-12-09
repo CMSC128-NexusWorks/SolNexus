@@ -71,7 +71,10 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                   </Link>
                   {!row.clinic_name && row.proposed_clinic_name && (
                     <div>
-                      <Badge variant="outline">Proposed · from booking form</Badge>
+                      {/* Wraps in a narrow column instead of overlapping the next one (SNX-45). */}
+                      <Badge variant="outline" className="h-auto whitespace-normal">
+                        Proposed · from booking form
+                      </Badge>
                       <div className="text-muted-foreground">Clinic name not confirmed yet</div>
                     </div>
                   )}

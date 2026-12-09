@@ -131,6 +131,8 @@ export function SuggestedFollowUps() {
                       <TableCell className="p-3 break-words whitespace-normal">
                         <Button
                           variant="outline"
+                          // Wraps at tablet width so the Actions column keeps the table on screen (SNX-45).
+                          className="h-auto whitespace-normal"
                           aria-label={`Accept suggestion for ${name}`}
                           onClick={() => setAccepting(row.lead_id)}
                         >
