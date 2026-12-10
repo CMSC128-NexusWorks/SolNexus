@@ -22,12 +22,14 @@ In mock mode, **Mock scenario** selects loading, empty due, no search results (e
 - Lead rows show **Next meeting**, and the suggested follow-up under the status.
 - A booking inquiry shows the clinic name its booking form proposed, labelled "Proposed · from booking form", with **Confirm proposed name** instead of "Email to ask". Email-only inquiries keep the email flow.
 - **Suggested follow-ups** sits beside Due today. **Accept suggestion** opens the proposed edit (status, next-action date, reason), which staff review before it is saved as a normal audited row edit.
-- A lead's page lists its **Meetings**: upcoming first, then past and cancelled. Statuses are written out, a cancellation is also struck through, and reschedules are spelled out, so nothing depends on colour.
-- A booking inquiry's page confirms the clinic from the booking. Matching existing clinics are offered first; linking keeps that clinic's name; a new clinic starts from the proposed name, which staff may correct. The email-reply confirmation stays available below.
+- A lead's details list its **Meetings**: upcoming first, then past and cancelled. Statuses are written out, a cancellation is also struck through, and reschedules are spelled out, so nothing depends on colour.
+- A booking inquiry's details confirm the clinic from the booking. Matching existing clinics are offered first; linking keeps that clinic's name; a new clinic starts from the proposed name, which staff may correct. The email-reply confirmation stays available below.
 
 The mock serves all of it, and its confirmation follows the API's evidence rules: a booking from that inquiry's meetings confirms it; email evidence is never faked into a success. Shapes: [calendar contract, API and dashboard](../docs/contracts/google-calendar-v1.md#api-and-dashboard) and [lead follow-up contract](../docs/contracts/lead-follow-up-v1.md#api-and-dashboard).
 
-**Closed leads (SNX-83).** A closed lead stays in All leads (All statuses, and the **Closed** filter), its status reading "Closed · Won" or "Closed · Lost (reason)". **Reopen** on its row (and so on its page) shows the change before saving: status Follow-up needed and **Follow up on** today, both editable, and a required reason prefilled "Reopened". A closed inquiry is read-only until reopened: no Edit row, Email to ask or confirm forms, and no history. If its sender already has an open inquiry, the refusal links to it. The mock serves a closed inquiry (`quietlead@example.test`) and follows the API's reopen rules, matching senders by email. Design: [closed lead archive](../docs/superpowers/specs/2026-12-09-closed-lead-archive-design.md).
+**Closed leads (SNX-83).** A closed lead stays in All leads (All statuses, and the **Closed** filter), its status reading "Closed · Won" or "Closed · Lost (reason)". **Reopen** on its row (and in its details) shows the change before saving: status Follow-up needed and **Follow up on** today, both editable, and a required reason prefilled "Reopened". A closed inquiry is read-only until reopened: no Edit row, Email to ask or confirm forms, and no history. If its sender already has an open inquiry, the refusal links to it. The mock serves a closed inquiry (`quietlead@example.test`) and follows the API's reopen rules, matching senders by email. Design: [closed lead archive](../docs/superpowers/specs/2026-12-09-closed-lead-archive-design.md).
+
+**Lead details open in a dialog.** Clicking a clinic or contact anywhere (lead tables, suggested follow-ups, analytics, import results) opens its details over the current page instead of navigating away. The open lead is the `?lead=<id>` search parameter, so it survives a refresh, can be linked, and Back or Close returns to the same list with its filters. Old `/leads/<id>` links redirect to `/?lead=<id>`. Links use `LeadLink` (`features/leads/lead-link.tsx`); the dialog is mounted once in the app shell.
 
 **Download leads** (above All leads) saves `GET /leads/export` as `solnexus-leads-<Manila date>.xlsx`, or `.csv` if the API sends CSV. It always exports every current lead; search and the status filter don't apply. The mock serves a synthetic CSV with the contract's columns; the real endpoint (SNX-53) sends `.xlsx`.
 
@@ -81,7 +83,7 @@ src/
 | ------------------- | ------------------------------ | --------- | -------------- |
 | `/login`            | Sign-in                        | 01        | SNX-56         |
 | `/`                 | Due today + All leads          | 02, 03    | SNX-57, SNX-58 |
-| `/leads/:clinicId`  | Lead detail + history          | 04        | SNX-59         |
+| `?lead=<id>`        | Lead detail + history (dialog) | 04        | SNX-59         |
 | all                 | Loading / empty / error states | 08        | SNX-60         |
 | `/imports`          | Upload the lead workbook       | none      | SNX-62         |
 | `/imports/:batchId` | Import results and review      | none      | SNX-62, SNX-66 |
