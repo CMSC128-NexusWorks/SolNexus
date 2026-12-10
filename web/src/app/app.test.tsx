@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -32,6 +32,38 @@ describe("app routing", () => {
     renderApp("/");
 
     expect(await screen.findByText(/^Synced /)).toBeInTheDocument();
+  });
+
+  it("marks the current top-bar tab, including on its sub-pages", async () => {
+    renderApp("/imports");
+
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Import workbook" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(within(nav).getByRole("link", { name: "Leads" })).not.toHaveAttribute("aria-current");
+
+    await userEvent.click(within(nav).getByRole("link", { name: "Analytics" }));
+    await waitFor(() =>
+      expect(within(nav).getByRole("link", { name: "Analytics" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      ),
+    );
+    expect(within(nav).getByRole("link", { name: "Import workbook" })).not.toHaveAttribute(
+      "aria-current",
+    );
+  });
+
+  it("keeps Leads marked on Add clinic", async () => {
+    renderApp("/leads/new");
+
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Leads" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
   it("shows the SolNexus logo beside the name, as decoration the link's text already names", async () => {

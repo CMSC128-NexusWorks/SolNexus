@@ -1,10 +1,12 @@
-import { Link, Outlet, useNavigate } from "react-router";
+import type { ReactNode } from "react";
+import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
-import { ChartNoAxesCombined, ClipboardList, FileSpreadsheet } from "lucide-react";
+import { ChartNoAxesCombined, ClipboardList, FileSpreadsheet, type LucideIcon } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/features/auth/auth-provider";
+import { cn } from "@/lib/utils";
 
 import { SyncStatus } from "./sync-status";
 
@@ -12,6 +14,7 @@ import { SyncStatus } from "./sync-status";
 export function AppShell() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const initials = user?.email.slice(0, 2).toUpperCase() ?? "?";
 
   async function handleSignOut() {
@@ -39,39 +42,14 @@ export function AppShell() {
             <SyncStatus />
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 md:flex-nowrap">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-white hover:bg-white/10 hover:text-white"
-              asChild
-            >
-              <Link to="/">
-                <ClipboardList aria-hidden="true" />
-                Leads
-              </Link>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-white hover:bg-white/10 hover:text-white"
-              asChild
-            >
-              <Link to="/analytics">
-                <ChartNoAxesCombined aria-hidden="true" />
-                Analytics
-              </Link>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-white hover:bg-white/10 hover:text-white"
-              asChild
-            >
-              <Link to="/imports">
-                <FileSpreadsheet aria-hidden="true" />
-                Import workbook
-              </Link>
-            </Button>
+            <nav aria-label="Main" className="flex flex-wrap items-center gap-1">
+              {NAV_ITEMS.map(({ to, label, icon: Icon, isActive }) => (
+                <NavItem key={to} to={to} active={isActive(location.pathname)}>
+                  <Icon aria-hidden="true" />
+                  {label}
+                </NavItem>
+              ))}
+            </nav>
             <span className="hidden text-sm text-white/70 xl:inline">{user?.email}</span>
             <Button
               variant="ghost"
@@ -91,5 +69,63 @@ export function AppShell() {
         <Outlet />
       </main>
     </div>
+  );
+}
+
+/** True on `base` and on any page below it, e.g. `/imports` and `/imports/<batch>`. */
+function isUnder(pathname: string, base: string) {
+  return pathname === base || pathname.startsWith(`${base}/`);
+}
+
+/**
+ * Top-bar tabs. Each says which pages belong to it, so the tab stays highlighted on its sub-pages: Leads also covers
+ * Add clinic (`/leads/new`), and Import workbook covers an import's results.
+ */
+const NAV_ITEMS: {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  isActive: (pathname: string) => boolean;
+}[] = [
+  {
+    to: "/",
+    label: "Leads",
+    icon: ClipboardList,
+    isActive: (pathname) => pathname === "/" || isUnder(pathname, "/leads"),
+  },
+  {
+    to: "/analytics",
+    label: "Analytics",
+    icon: ChartNoAxesCombined,
+    isActive: (pathname) => isUnder(pathname, "/analytics"),
+  },
+  {
+    to: "/imports",
+    label: "Import workbook",
+    icon: FileSpreadsheet,
+    isActive: (pathname) => isUnder(pathname, "/imports"),
+  },
+];
+
+/**
+ * One top-bar tab. The current tab gets a lighter background and an accent underline, and `aria-current="page"` so
+ * screen readers announce it too: the highlight never relies on colour alone.
+ */
+function NavItem({ to, active, children }: { to: string; active: boolean; children: ReactNode }) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className={cn(
+        "text-white/80 hover:bg-white/10 hover:text-white",
+        active &&
+          "bg-white/15 font-semibold text-white shadow-[inset_0_-2px_0_var(--color-header-accent)]",
+      )}
+      asChild
+    >
+      <Link to={to} aria-current={active ? "page" : undefined}>
+        {children}
+      </Link>
+    </Button>
   );
 }
