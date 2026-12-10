@@ -160,7 +160,7 @@ See the [frontend README](web/README.md) for scripts and conventions.
 
 ### Demo with six months of synthetic leads
 
-`demo/bootstrap.sh` runs the whole stack against the mock Google server with a generated six-month SolTech dataset (about 160 invented leads), replays staff actions at their historical times and builds silver and gold, in its own `solnexus_demo` database. It asks for a password for the demo login `staff@example.test` and is safe to rerun. The [demo runbook](docs/demo-runbook.md) has the presentation script, the live-lead and failure-alert steps, and how to recover.
+`demo/bootstrap.sh` runs the whole stack against the mock Google server with a generated six-month SolTech dataset (about 160 invented leads), replays staff actions at their historical times and builds silver and gold, in its own `solnexus_demo` database. The demo login is `staff@example.test` with the fixed password `DEMO_STAFF_PASSWORD` from `.env`, reapplied on every `up` so it survives `down` and `up` (it prompts if that is empty); it is safe to rerun. The [demo runbook](docs/demo-runbook.md) has the presentation script, the live-lead and failure-alert steps, and how to recover.
 
 ## Project structure
 
