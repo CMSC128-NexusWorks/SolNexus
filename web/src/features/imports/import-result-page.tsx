@@ -19,6 +19,7 @@ import type { ImportResultState } from "./import-page";
 import { FieldReviewForm, GroupDecision, type HeldGroup, type Notice } from "./import-review";
 import { basisLabel, fieldLabel, reasonLabel, warningLabel } from "./labels";
 import { useImportBatch } from "./queries";
+import { LeadLink } from "@/features/leads/lead-link";
 
 const STATE_TEXT: Record<ImportBatchState, string> = {
   processing: "Still importing. This page updates by itself.",
@@ -285,9 +286,9 @@ function CandidateText({ candidate }: { candidate: ImportRowCandidate }) {
   if (candidate.clinic_id)
     return (
       <>
-        <Link className="underline" to={`/leads/${candidate.clinic_id}`}>
+        <LeadLink className="underline" leadId={candidate.clinic_id}>
           {candidate.clinic_name ?? "Existing clinic"}
-        </Link>{" "}
+        </LeadLink>{" "}
         ({why})
       </>
     );

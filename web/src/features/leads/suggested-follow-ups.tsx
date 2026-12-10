@@ -1,5 +1,4 @@
 import { Fragment, useState, type FormEvent } from "react";
-import { Link, useLocation } from "react-router";
 import { Mail } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -22,6 +21,7 @@ import { FieldSelect } from "./field-select";
 import { acceptChanges, acceptReason, SUGGESTED_ACTIONS, WAITING_ON_LABELS } from "./follow-up";
 import { useLeadUpdate, useRefreshLeads, useSuggestedLeads } from "./queries";
 import { UrgencyBadge } from "./insight";
+import { LeadLink } from "./lead-link";
 
 /**
  * Suggested follow-ups (SNX-75, docs/contracts/lead-follow-up-v1.md): leads whose evidence suggests an action, beside
@@ -31,7 +31,6 @@ import { UrgencyBadge } from "./insight";
 export function SuggestedFollowUps() {
   const data = useSuggestedLeads();
   const [accepting, setAccepting] = useState<string | null>(null);
-  const location = useLocation();
   const rows = [
     ...new Map(data.data?.pages.flatMap((p) => p.items).map((r) => [r.lead_id, r])).values(),
   ];
@@ -80,13 +79,12 @@ export function SuggestedFollowUps() {
                   <Fragment key={row.lead_id}>
                     <TableRow className="border-t align-top">
                       <TableCell className="p-3 break-words whitespace-normal">
-                        <Link
+                        <LeadLink
                           className="font-medium underline underline-offset-4"
-                          to={`/leads/${row.lead_id}`}
-                          state={{ returnTo: location.pathname + location.search }}
+                          leadId={row.lead_id}
                         >
                           {name}
-                        </Link>
+                        </LeadLink>
                         {!row.clinic_name && row.proposed_clinic_name && (
                           <div className="text-muted-foreground">Proposed · from booking form</div>
                         )}

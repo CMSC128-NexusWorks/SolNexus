@@ -1,5 +1,6 @@
-import { render } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
+import { expect } from "vitest";
 
 import { AppProviders } from "@/app/providers";
 import { routes } from "@/app/router";
@@ -29,4 +30,19 @@ export function renderApp(path = "/", { user = MOCK_USER }: RenderAppOptions = {
       </AppProviders>,
     ),
   };
+}
+
+/**
+ * Opens a lead's details dialog over the dashboard, as a lead link does, and waits until the lead has loaded (its title
+ * is no longer the "Lead detail" placeholder). Returns the dialog: query inside it, since the dashboard behind lists
+ * the same lead too. The longer timeout covers the dashboard loading alongside the dialog on a busy test run.
+ */
+export async function renderLead(leadId: string, options?: RenderAppOptions) {
+  const result = renderApp(`/?lead=${leadId}`, options);
+  const dialog = await screen.findByRole("dialog", {}, { timeout: 5000 });
+  await waitFor(
+    () => expect(within(dialog).queryByRole("heading", { name: "Lead detail" })).toBeNull(),
+    { timeout: 5000 },
+  );
+  return { ...result, dialog };
 }

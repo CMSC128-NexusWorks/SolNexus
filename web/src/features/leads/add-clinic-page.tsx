@@ -11,6 +11,7 @@ import { ApiError } from "@/lib/api/client";
 import { createClinic, type ManualClinic } from "@/lib/api/leads";
 import { STATUS_LABELS, type StatusCode } from "@/lib/api/types";
 import { leadKeys } from "./queries";
+import { LEAD_PARAM } from "./lead-location";
 
 const editableStatuses = Object.entries(STATUS_LABELS).filter(([code]) => code !== "closed");
 
@@ -33,7 +34,8 @@ export function AddClinicPage() {
     onSuccess: async (lead) => {
       await client.invalidateQueries({ queryKey: leadKeys.all });
       toast.success("Clinic added to your leads");
-      navigate(`/leads/${lead.lead_id}`);
+      // Land on the dashboard with the new clinic's dialog open, as if staff had clicked it in the list.
+      navigate({ pathname: "/", search: `?${LEAD_PARAM}=${encodeURIComponent(lead.lead_id)}` });
     },
     onError: (error: Error) => {
       if (error instanceof ApiError && error.status === 422) {

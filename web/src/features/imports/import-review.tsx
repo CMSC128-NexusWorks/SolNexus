@@ -1,5 +1,4 @@
 import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,6 +12,7 @@ import {
 
 import { basisLabel, fieldLabel, isReviewConflict, reviewErrorMessage } from "./labels";
 import { useFieldReviewResolution, useImportDecision } from "./queries";
+import { LeadLink } from "@/features/leads/lead-link";
 
 /**
  * SNX-66: staff decide what a workbook import held back, from its results page (docs/workbook-import.md, "Staff
@@ -336,9 +336,9 @@ export function FieldReviewForm({
           </>
         )}{" "}
         {review.clinic_id && (
-          <Link className="underline" to={`/leads/${review.clinic_id}`}>
+          <LeadLink className="underline" leadId={review.clinic_id}>
             Open the clinic
-          </Link>
+          </LeadLink>
         )}
       </p>
       <fieldset className="grid gap-2">

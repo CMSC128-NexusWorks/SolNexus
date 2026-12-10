@@ -8,7 +8,7 @@ import { ImportPage } from "@/features/imports/import-page";
 import { ImportResultPage } from "@/features/imports/import-result-page";
 import { DashboardPage } from "@/features/leads/dashboard-page";
 import { AddClinicPage } from "@/features/leads/add-clinic-page";
-import { LeadDetailPage } from "@/features/leads/lead-detail-page";
+import { LeadRedirect } from "@/features/leads/lead-dialog";
 
 import { NotFoundPage } from "./not-found-page";
 
@@ -23,7 +23,8 @@ export const routes = [
         children: [
           { index: true, element: <DashboardPage /> },
           { path: "leads/new", element: <AddClinicPage /> },
-          { path: "leads/:clinicId", element: <LeadDetailPage /> },
+          // Lead details open in a dialog (`?lead=<id>`); old detail-page links redirect to it.
+          { path: "leads/:clinicId", element: <LeadRedirect /> },
           // FR-15: conversion and reply-speed analytics. Due today stays the landing page.
           { path: "analytics", element: <AnalyticsPage /> },
           { path: "imports", element: <ImportPage /> },

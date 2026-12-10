@@ -6,6 +6,7 @@ import { ChartNoAxesCombined, ClipboardList, FileSpreadsheet, type LucideIcon } 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/features/auth/auth-provider";
+import { LeadDetailDialog } from "@/features/leads/lead-dialog";
 import { cn } from "@/lib/utils";
 
 import { SyncStatus } from "./sync-status";
@@ -68,6 +69,7 @@ export function AppShell() {
       <main className="mx-auto w-full flex-1 px-4 py-8 sm:px-6 lg:px-10">
         <Outlet />
       </main>
+      <LeadDetailDialog />
     </div>
   );
 }
