@@ -18,7 +18,8 @@ alert.
    ```bash
    demo/bootstrap.sh
    ```
-   It asks for a password for the demo login `staff@example.test`. Then it:
+   The demo login is `staff@example.test`, with the password in `.env` as `DEMO_STAFF_PASSWORD` (`.env.example`
+   suggests `example-only`). If that is empty, it asks for one. Then it:
    - creates the `solnexus_demo` database and migrates it;
    - starts the stack, with the mock serving `soltech_demo.json` moved to the current week;
    - ingests about 900 emails and 130 meetings;
@@ -27,6 +28,10 @@ alert.
    - rebuilds silver, AI enrichment and gold, then prints the URLs.
 
    It is safe to rerun.
+
+   The login keeps that password across `docker compose down` and `up`: the one-shot `demo-staff-login` service
+   reapplies `DEMO_STAFF_PASSWORD` on every start, and leaves the account alone (still signed in) when it already
+   matches. To change the password, edit `.env` and run `up` again.
 4. Sign in at <http://localhost:5173>, open **Analytics**, and check that every section has numbers.
 
 The demo history ends on the most recent Tuesday morning. The mock moves the data by whole weeks only, so weekdays stay
@@ -64,6 +69,7 @@ alert arrives after the last retry, and none arrives for the retries before it. 
 | No alert email | The final retry has not happened yet (20-25 minutes after the break). Check the `ingest_email` run in Airflow: its task should be *up for retry*. |
 | The mock's health shows `"dataset": "synthetic_soltech"` | A test command (`docker compose --profile test run …`) recreated the shared mock container with the default settings, which also clears an injected fault. Run `docker compose -f compose.yaml -f compose.mock.yaml -f compose.demo.yaml --profile mock up -d`. Don't run the test services while the demo is up. |
 | The dashboard shows `Can't resolve '@fontsource-…'` (or another package) | The `web_node_modules` volume predates a `package.json` change. Run `docker compose run --rm --no-deps web npm install`, then `docker compose restart web`. |
+| The demo password is rejected | Check `DEMO_STAFF_PASSWORD` in `.env`, then run `docker compose -f compose.yaml -f compose.mock.yaml -f compose.demo.yaml --profile mock run --rm --no-deps demo-staff-login`; it says what it changed or what to fix. |
 | Anything else | Rerun `demo/bootstrap.sh`: it skips what is done. |
 
 ## Start again from zero

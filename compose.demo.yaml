@@ -14,6 +14,8 @@
 # - LLM enrichment may only see synthetic text on Gemini's free tier (decision D7): the guard is forced on here. Set
 #   GEMINI_API_KEY in .env to get AI summaries; without it enrichment skips and everything else still works.
 # - Failure alerts still go to Mailpit (http://127.0.0.1:8025), from compose.mock.yaml.
+# - The one-shot demo-staff-login service gives staff@example.test the fixed DEMO_STAFF_PASSWORD from .env on every
+#   `up`, so the login stays the same across `down` and `up` (app/demo_staff_login.py). No password set: it does nothing.
 # All values here are synthetic or local-only; database credentials come from .env by interpolation.
 
 x-demo-database: &demo-database
@@ -33,6 +35,26 @@ services:
       DEMO_TOOLS_ENABLED: "true"
     volumes:
       - ./demo:/demo:ro
+
+  # Runs once per `up` and exits (status "exited (0)" in `docker compose ps` is normal). Same image and source mount
+  # as the API, so it uses the API's own password hashing; it is not part of the API process and serves no HTTP.
+  demo-staff-login:
+    build:
+      context: ./api
+      args:
+        INSTALL_DEV: "true"
+    environment:
+      <<: *demo-database
+      DEMO_TOOLS_ENABLED: "true"
+      DEMO_STAFF_EMAIL: ${DEMO_STAFF_EMAIL:-staff@example.test}
+      DEMO_STAFF_PASSWORD: ${DEMO_STAFF_PASSWORD:-}
+    volumes:
+      - ./api:/app
+    command: python -m app.demo_staff_login
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   google-workspace-master:
     environment:

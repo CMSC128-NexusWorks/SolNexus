@@ -24,14 +24,19 @@ def authenticate(conn: Connection, email: str, password: str) -> StaffUser | Non
         text("SELECT user_id, email, password_hash, is_active FROM app.staff_users WHERE email = :email"),
         {"email": email},
     ).one_or_none()
-    try:
-        matches = _hasher.verify(row.password_hash if row else _UNKNOWN_USER_HASH, password)
-    except (VerificationError, InvalidHashError):
-        # InvalidHashError covers the unusable placeholder hashes in api/fixtures/dev_seed.sql.
-        matches = False
+    matches = _password_matches(row.password_hash if row else _UNKNOWN_USER_HASH, password)
     if not matches or row is None or not row.is_active:
         return None
     return StaffUser(user_id=row.user_id, email=row.email)
+
+
+def _password_matches(password_hash: str, password: str) -> bool:
+    """Whether the password fits the stored argon2 hash. A wrong password or an unusable hash is False, never an error."""
+    try:
+        return _hasher.verify(password_hash, password)
+    except (VerificationError, InvalidHashError):
+        # InvalidHashError covers the unusable placeholder hashes in api/fixtures/dev_seed.sql.
+        return False
 
 
 def set_staff_password(conn: Connection, email: str, password: str) -> UUID:
@@ -52,3 +57,22 @@ def set_staff_password(conn: Connection, email: str, password: str) -> UUID:
     ).scalar_one()
     revoke_user_sessions(conn, user_id)
     return user_id
+
+
+def ensure_staff_password(conn: Connection, email: str, password: str) -> bool:
+    """Make sure the account exists, is active and accepts this password. Returns True if anything was written.
+
+    Unlike set_staff_password, an account that already matches is left untouched, so its sessions survive. The demo
+    stack runs this on every `docker compose up` (app.demo_staff_login): writing unconditionally would sign the
+    presenter out on each restart.
+    """
+    row = conn.execute(
+        text("SELECT password_hash, is_active FROM app.staff_users WHERE email = :email"),
+        {"email": email},
+    ).one_or_none()
+    if row is not None and row.is_active and _password_matches(row.password_hash, password):
+        return False
+    # Missing, deactivated, or a different password (someone reset it by hand): restore the fixed one. This path
+    # validates the email and length and signs out the account's sessions, like any other reset.
+    set_staff_password(conn, email, password)
+    return True

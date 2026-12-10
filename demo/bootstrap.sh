@@ -3,8 +3,11 @@
 # the staff history replayed on top, then silver, AI enrichment and gold. Safe to rerun: every step skips or repeats
 # harmlessly (the history replay skips actions it already applied).
 #
-#   demo/bootstrap.sh                      # prompts for the demo staff password
+#   demo/bootstrap.sh                      # uses DEMO_STAFF_PASSWORD from .env, or prompts for one
 #   DEMO_STAFF_PASSWORD=... demo/bootstrap.sh
+#
+# With DEMO_STAFF_PASSWORD in .env the demo login keeps that password across `docker compose down` and `up`: the
+# demo-staff-login service (compose.demo.yaml) reapplies it on every start.
 #
 # Needs: Docker, a filled .env (copy .env.example). Optional: GEMINI_API_KEY in .env for AI summaries (synthetic data
 # only, decision D7). The runbook is docs/demo-runbook.md.
@@ -49,9 +52,11 @@ fi
 if [[ -z ${DEMO_STAFF_PASSWORD:-} ]]; then
   read -rsp "Password for the demo staff login $STAFF_EMAIL: " DEMO_STAFF_PASSWORD; echo
 fi
-# app.staff_account asks twice; without a terminal getpass reads both answers from stdin.
-printf '%s\n%s\n' "$DEMO_STAFF_PASSWORD" "$DEMO_STAFF_PASSWORD" |
-  "${DEMO[@]}" run --rm --no-deps -T api python -m app.staff_account "$STAFF_EMAIL" 2>/dev/null
+# Exported so Compose hands a typed password to demo-staff-login here and in step 2's `up`; a password from .env is
+# already exported by the `set -a` above. Later plain `up`s read .env only: with no password there, the service
+# leaves the login as it is.
+export DEMO_STAFF_PASSWORD DEMO_STAFF_EMAIL=$STAFF_EMAIL
+"${DEMO[@]}" run --rm --no-deps -T demo-staff-login
 
 say "2/7 Starting the demo stack (mock Google with the six-month dataset, master, Airflow, API, dashboard, Mailpit)"
 "${DEMO[@]}" up -d --build
