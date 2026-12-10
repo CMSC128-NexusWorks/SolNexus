@@ -1,5 +1,4 @@
 import { Fragment, useState } from "react";
-import { Link, useLocation } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatDateTime, manilaDate } from "@/lib/format";
@@ -17,6 +16,7 @@ import { RowEditor } from "./row-editor";
 import { UrgencyBadge } from "./insight";
 import { AlertCircle, Mail, Pencil, RotateCcw } from "lucide-react";
 import { ReopenLead } from "./reopen-lead";
+import { LeadLink } from "./lead-link";
 import { statusLabel } from "./status-label";
 
 /**
@@ -31,7 +31,6 @@ import { statusLabel } from "./status-label";
 export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [reopening, setReopening] = useState<string | null>(null);
-  const location = useLocation();
   if (!rows.length)
     return (
       <p role="status" className="rounded border p-5 text-muted-foreground">
@@ -62,13 +61,12 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
             <Fragment key={row.lead_id}>
               <TableRow className="border-t align-top">
                 <TableCell className="p-3 break-words whitespace-normal">
-                  <Link
+                  <LeadLink
                     className="font-medium underline underline-offset-4"
-                    to={`/leads/${row.lead_id}`}
-                    state={{ returnTo: location.pathname + location.search }}
+                    leadId={row.lead_id}
                   >
                     {row.clinic_name ?? row.proposed_clinic_name ?? "Clinic name unknown"}
-                  </Link>
+                  </LeadLink>
                   {!row.clinic_name && row.proposed_clinic_name && (
                     <div>
                       {/* Wraps in a narrow column instead of overlapping the next one (SNX-45). */}
@@ -152,13 +150,9 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                   )}
                   {row.record_type === "inquiry" && row.next_action === "confirm_proposed_name" && (
                     <div className="mt-2">
-                      <Link
-                        className="underline"
-                        to={`/leads/${row.lead_id}`}
-                        state={{ returnTo: location.pathname + location.search }}
-                      >
+                      <LeadLink className="underline" leadId={row.lead_id}>
                         Confirm proposed name
-                      </Link>
+                      </LeadLink>
                     </div>
                   )}
                   {row.record_type === "inquiry" &&
@@ -176,13 +170,9 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                           <span>Add an email to ask</span>
                         )}
                         <br />
-                        <Link
-                          className="underline"
-                          to={`/leads/${row.lead_id}`}
-                          state={{ returnTo: location.pathname + location.search }}
-                        >
+                        <LeadLink className="underline" leadId={row.lead_id}>
                           Review reply and confirm
-                        </Link>
+                        </LeadLink>
                       </div>
                     )}
                 </TableCell>

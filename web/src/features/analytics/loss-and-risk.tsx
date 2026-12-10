@@ -1,6 +1,5 @@
-import { Link } from "react-router";
-
 import { Badge } from "@/components/ui/badge";
+import { LeadLink } from "@/features/leads/lead-link";
 import {
   LOST_REASON_LABELS,
   OBJECTION_LABELS,
@@ -146,13 +145,12 @@ export function LeadsAtRisk({ items, measure }: { items: AtRiskLead[]; measure: 
                 return (
                   <tr key={row.lead_id} className="border-b last:border-0">
                     <td className="py-2 pr-4">
-                      <Link
-                        to={`/leads/${row.lead_id}`}
-                        state={{ returnTo: "/analytics" }}
+                      <LeadLink
+                        leadId={row.lead_id}
                         className="font-medium underline underline-offset-4"
                       >
                         {row.display_name ?? "Clinic name unknown"}
-                      </Link>
+                      </LeadLink>
                       {row.contact_person && (
                         <div className="text-muted-foreground">{row.contact_person}</div>
                       )}

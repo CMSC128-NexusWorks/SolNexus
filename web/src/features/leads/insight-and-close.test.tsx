@@ -4,7 +4,7 @@ import { http } from "msw";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { server } from "@/mocks/server";
-import { renderApp } from "@/test/render";
+import { renderApp, renderLead } from "@/test/render";
 
 // Radix Select uses pointer capture and scrollIntoView, which jsdom lacks; real browsers have both.
 beforeAll(() => {
@@ -20,9 +20,9 @@ async function choose(form: HTMLElement, label: string, option: string) {
 
 describe("AI insight on leads (FR-13)", () => {
   it("shows the AI summary on lead detail, labelled as an unverified suggestion", async () => {
-    renderApp("/leads/10000000-0000-4000-8000-000000000003");
+    const { dialog } = await renderLead("10000000-0000-4000-8000-000000000003");
 
-    const card = (await screen.findByRole("heading", { name: "AI summary" })).closest(
+    const card = (await within(dialog).findByRole("heading", { name: "AI summary" })).closest(
       "[data-slot=card]",
     ) as HTMLElement;
     expect(within(card).getByText("AI suggestion · not staff-verified")).toBeInTheDocument();
@@ -33,10 +33,10 @@ describe("AI insight on leads (FR-13)", () => {
   });
 
   it("shows no AI card for a lead without an insight", async () => {
-    renderApp("/leads/10000000-0000-4000-8000-000000000001");
+    const { dialog } = await renderLead("10000000-0000-4000-8000-000000000001");
 
-    expect(await screen.findByRole("heading", { name: "Harborview Clinic" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "AI summary" })).toBeNull();
+    expect(within(dialog).getByRole("heading", { name: "Harborview Clinic" })).toBeVisible();
+    expect(within(dialog).queryByRole("heading", { name: "AI summary" })).toBeNull();
   });
 
   it("marks urgent leads in the tables, in words", async () => {

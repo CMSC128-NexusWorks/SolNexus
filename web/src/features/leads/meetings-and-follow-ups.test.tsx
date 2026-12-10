@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { BOOKING_INQUIRY_ID, businessDate } from "@/mocks/data";
 import { server } from "@/mocks/server";
-import { renderApp } from "@/test/render";
+import { renderApp, renderLead } from "@/test/render";
 
 const LAKESIDE = "10000000-0000-4000-8000-000000000003";
 
@@ -98,8 +98,8 @@ describe("SNX-75 meetings, booking inquiries and suggested follow-ups", () => {
   });
 
   it("lists a lead's meetings, upcoming first, with cancelled and rescheduled ones written out", async () => {
-    renderApp(`/leads/${LAKESIDE}`);
-    const meetings = await screen.findByRole("region", { name: "Meetings" });
+    const { dialog } = await renderLead(LAKESIDE);
+    const meetings = await within(dialog).findByRole("region", { name: "Meetings" });
 
     const upcoming = await within(meetings).findByRole("list", { name: "Upcoming meetings" });
     expect(within(upcoming).getByText("Scheduled")).toBeInTheDocument();
@@ -109,8 +109,8 @@ describe("SNX-75 meetings, booking inquiries and suggested follow-ups", () => {
   });
 
   it("confirms a booking inquiry from its booking, offering matching clinics first", async () => {
-    renderApp(`/leads/${BOOKING_INQUIRY_ID}`);
-    const form = await screen.findByRole("form", { name: "Confirm proposed clinic name" });
+    const { dialog } = await renderLead(BOOKING_INQUIRY_ID);
+    const form = await within(dialog).findByRole("form", { name: "Confirm proposed clinic name" });
     const link = await within(form).findByRole("radio", {
       name: /Link to Seaside Dental & Medical/,
     });
@@ -129,10 +129,13 @@ describe("SNX-75 meetings, booking inquiries and suggested follow-ups", () => {
     await userEvent.click(within(form).getByRole("checkbox"));
     await userEvent.click(within(form).getByRole("button", { name: "Confirm clinic" }));
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Brightside Clinic" }),
-    ).toBeInTheDocument();
-    const meetings = await screen.findByRole("region", { name: "Meetings" });
+    // The dialog switches to the confirmed clinic, which keeps the inquiry's meetings.
+    const confirmed = await screen.findByRole(
+      "dialog",
+      { name: "Brightside Clinic" },
+      { timeout: 5000 },
+    );
+    const meetings = await within(confirmed).findByRole("region", { name: "Meetings" });
     expect(await within(meetings).findByText("Scheduled")).toBeInTheDocument();
   });
 
@@ -173,8 +176,8 @@ describe("SNX-75 meetings, booking inquiries and suggested follow-ups", () => {
         sent.push((await request.clone().json()) as { booking_event_id?: string });
       }),
     );
-    renderApp(`/leads/${BOOKING_INQUIRY_ID}`);
-    const form = await screen.findByRole("form", { name: "Confirm proposed clinic name" });
+    const { dialog } = await renderLead(BOOKING_INQUIRY_ID);
+    const form = await within(dialog).findByRole("form", { name: "Confirm proposed clinic name" });
     await within(form).findByRole("radio", { name: "Create a new clinic" });
     await within(form).findAllByText(/form: Brightside Family Clinic/);
 
@@ -187,8 +190,8 @@ describe("SNX-75 meetings, booking inquiries and suggested follow-ups", () => {
   });
 
   it("refuses to confirm without a reason and a reviewed booking", async () => {
-    renderApp(`/leads/${BOOKING_INQUIRY_ID}`);
-    const form = await screen.findByRole("form", { name: "Confirm proposed clinic name" });
+    const { dialog } = await renderLead(BOOKING_INQUIRY_ID);
+    const form = await within(dialog).findByRole("form", { name: "Confirm proposed clinic name" });
     await within(form).findByRole("radio", { name: "Create a new clinic" });
 
     await userEvent.click(within(form).getByRole("button", { name: "Confirm clinic" }));

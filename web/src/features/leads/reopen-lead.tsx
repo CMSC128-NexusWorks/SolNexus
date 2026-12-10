@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError } from "@/lib/api/client";
@@ -7,6 +6,7 @@ import { STATUS_LABELS, type LeadRow, type StatusCode } from "@/lib/api/types";
 import { manilaDate } from "@/lib/format";
 import { FieldSelect } from "./field-select";
 import { useLeadReopen } from "./queries";
+import { LeadLink } from "./lead-link";
 
 type OpenStatus = Exclude<StatusCode, "closed">;
 const OPEN_STATUSES = Object.entries(STATUS_LABELS)
@@ -89,9 +89,9 @@ export function ReopenLead({
           {openInquiry ? (
             <>
               This sender already has an open inquiry.{" "}
-              <Link className="underline" to={`/leads/${openInquiry}`}>
+              <LeadLink className="underline" leadId={openInquiry}>
                 Open that inquiry
-              </Link>
+              </LeadLink>
             </>
           ) : error instanceof ApiError && error.isConflict ? (
             "Someone changed this row. Refresh before retrying; nothing has been saved."

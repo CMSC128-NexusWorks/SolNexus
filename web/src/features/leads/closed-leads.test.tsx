@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { businessDate, CLOSED_INQUIRY_ID, MOCK_LEADS } from "@/mocks/data";
 import { server } from "@/mocks/server";
-import { renderApp } from "@/test/render";
+import { renderApp, renderLead } from "@/test/render";
 
 const MEADOW = "10000000-0000-4000-8000-000000000005";
 const OPEN_EMAIL_INQUIRY = "70000000-0000-4000-8000-000000000001";
@@ -126,15 +126,16 @@ describe("SNX-83 closed leads", () => {
     expect(alert).toHaveTextContent("This sender already has an open inquiry.");
     expect(within(alert).getByRole("link", { name: "Open that inquiry" })).toHaveAttribute(
       "href",
-      `/leads/${OPEN_EMAIL_INQUIRY}`,
+      // Opens that inquiry's details dialog over the same filtered list.
+      `/?status=closed&lead=${OPEN_EMAIL_INQUIRY}`,
     );
   });
 
-  it("opens a closed inquiry's page without the confirm forms", async () => {
-    renderApp(`/leads/${CLOSED_INQUIRY_ID}`);
+  it("opens a closed inquiry's details without the confirm forms", async () => {
+    const { dialog } = await renderLead(CLOSED_INQUIRY_ID);
 
-    expect(await screen.findByText("Closed · Lost (No response)")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reopen" })).toBeInTheDocument();
-    expect(screen.queryByRole("form", { name: "Confirm clinic name" })).toBeNull();
+    expect(await within(dialog).findByText("Closed · Lost (No response)")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Reopen" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("form", { name: "Confirm clinic name" })).toBeNull();
   });
 });

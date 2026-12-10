@@ -1,5 +1,4 @@
 import { useLead, useLeadHistory } from "./queries";
-import { Link, useLocation, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { DataState } from "./data-state";
 import { ClinicHeaderCard } from "./clinic-header-card";
@@ -9,16 +8,14 @@ import { MeetingsList } from "./meetings-list";
 import { InsightCard } from "./insight";
 
 /**
- * History paginates separately and retains the originating list's filters. Meetings (SNX-75) sit in the same history
- * panel. A booking inquiry is confirmed from its booking; the email-reply confirmation stays available for it too.
+ * The body of a lead's dialog (see `lead-dialog.tsx`); the dialog supplies the title. History paginates separately.
+ * Meetings (SNX-75) sit in the same history panel. A booking inquiry is confirmed from its booking; the email-reply
+ * confirmation stays available for it too.
  */
-export function LeadDetailPage() {
-  const { clinicId = "" } = useParams();
-  const location = useLocation();
-  const lead = useLead(clinicId);
-  const history = useLeadHistory(clinicId);
+export function LeadDetail({ leadId }: { leadId: string }) {
+  const lead = useLead(leadId);
+  const history = useLeadHistory(leadId);
   const messages = history.data?.pages.flatMap((p) => p.items) ?? [];
-  const returnTo = (location.state as { returnTo?: string } | null)?.returnTo ?? "/";
   // The inquiry row while it is open; a closed inquiry is read-only until reopened (SNX-83).
   const openInquiry =
     lead.data?.record_type === "inquiry" && lead.data.status_code !== "closed"
@@ -26,18 +23,10 @@ export function LeadDetailPage() {
       : undefined;
   return (
     <div className="grid gap-6">
-      <Link className="underline" to={returnTo}>
-        ← Back to leads
-      </Link>
-      <h1 className="text-3xl font-semibold">
-        {lead.data?.clinic_name ??
-          lead.data?.proposed_clinic_name ??
-          (lead.data ? "Clinic name unknown" : "Lead detail")}
-      </h1>
       <DataState pending={lead.isPending} error={lead.error} retry={() => void lead.refetch()} />
       {lead.data && <ClinicHeaderCard lead={lead.data} />}
       {lead.data && <InsightCard insight={lead.data.insight} />}
-      {clinicId && <MeetingsList leadId={clinicId} />}
+      <MeetingsList leadId={leadId} />
       <section aria-labelledby="history-heading" className="grid gap-3">
         <h2 id="history-heading" className="text-lg font-semibold">
           Interaction history

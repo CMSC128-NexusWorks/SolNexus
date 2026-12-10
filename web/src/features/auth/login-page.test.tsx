@@ -56,7 +56,7 @@ describe("login page", () => {
   });
 
   it("returns staff to the page they originally asked for, query and hash included", async () => {
-    const { router } = renderApp("/leads/clinic-0001?tab=history#latest", { user: null });
+    const { router } = renderApp("/analytics?lead=clinic-0001#latest", { user: null });
     await screen.findByRole("heading", { name: "Sign in" });
 
     await userEvent.type(fields().email, MOCK_CREDENTIALS.email);
@@ -65,7 +65,7 @@ describe("login page", () => {
 
     await vi.waitFor(() => {
       const { pathname, search, hash } = router.state.location;
-      expect(`${pathname}${search}${hash}`).toBe("/leads/clinic-0001?tab=history#latest");
+      expect(`${pathname}${search}${hash}`).toBe("/analytics?lead=clinic-0001#latest");
     });
   });
 

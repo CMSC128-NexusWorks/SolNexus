@@ -1,5 +1,4 @@
 import { useState, useId, type FormEvent } from "react";
-import { useNavigate } from "react-router";
 import type { Interaction, LeadRow } from "@/lib/api/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,6 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { FieldSelect } from "./field-select";
 import { useLeads, useClinicConfirmation } from "./queries";
+import { useSwitchLead } from "./lead-location";
 
 /** Name confirmation is a reviewed identity decision, never an automatic inference from a message. */
 export function ConfirmClinic({ row, messages }: { row: LeadRow; messages: Interaction[] }) {
@@ -18,12 +18,11 @@ export function ConfirmClinic({ row, messages }: { row: LeadRow; messages: Inter
   const [reviewed, setReviewed] = useState(false);
   const [validation, setValidation] = useState("");
   const reviewId = useId();
-  const navigate = useNavigate();
+  const switchLead = useSwitchLead();
   const candidates = useLeads({ q: name, limit: 20 }, name.trim().length > 2);
   const rows = candidates.data?.pages.flatMap((page) => page.items) ?? [];
-  const mutation = useClinicConfirmation(row.lead_id, (lead) =>
-    navigate(`/leads/${lead.lead_id}`, { replace: true }),
-  );
+  // The inquiry becomes (or joins) a clinic with its own ID: show that clinic in the same dialog.
+  const mutation = useClinicConfirmation(row.lead_id, (lead) => switchLead(lead.lead_id));
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || !question || !reply || !reason.trim() || !reviewed) {

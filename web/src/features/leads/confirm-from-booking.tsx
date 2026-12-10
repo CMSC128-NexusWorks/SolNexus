@@ -1,5 +1,4 @@
 import { useId, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,6 +10,7 @@ import { formatDateTime } from "@/lib/format";
 import { DataState } from "./data-state";
 import { FieldSelect } from "./field-select";
 import { useClinicConfirmation, useClinicMatches, useLeadMeetings } from "./queries";
+import { useSwitchLead } from "./lead-location";
 
 const BASIS_TEXT: Record<ClinicMatchBasis, string> = {
   shared_email: "same email",
@@ -26,7 +26,7 @@ const BASIS_TEXT: Record<ClinicMatchBasis, string> = {
  * import is linked rather than duplicated. Linking keeps that clinic's name: the API refuses a link whose name differs.
  */
 export function ConfirmFromBooking({ row }: { row: LeadRow }) {
-  const navigate = useNavigate();
+  const switchLead = useSwitchLead();
   const meetings = useLeadMeetings(row.lead_id);
   const matches = useClinicMatches(row.lead_id);
   const bookings = (meetings.data?.pages.flatMap((page) => page.items) ?? []).filter(
@@ -40,9 +40,8 @@ export function ConfirmFromBooking({ row }: { row: LeadRow }) {
   const [validation, setValidation] = useState("");
   const reviewId = useId();
   const groupName = useId();
-  const mutation = useClinicConfirmation(row.lead_id, (lead) =>
-    navigate(`/leads/${lead.lead_id}`, { replace: true }),
-  );
+  // The inquiry becomes (or joins) a clinic with its own ID: show that clinic in the same dialog.
+  const mutation = useClinicConfirmation(row.lead_id, (lead) => switchLead(lead.lead_id));
   // Unless staff pick another, the evidence is the booking whose form proposed the name being confirmed: the latest
   // booked one with that name, as silver takes the proposal from the inquiry's latest booking. The list itself comes
   // in meeting order (upcoming first), which is not booking order, so it is sorted here rather than taking the first.
