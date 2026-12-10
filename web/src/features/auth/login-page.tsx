@@ -135,7 +135,8 @@ export function LoginPage() {
     <main className="flex min-h-svh items-center justify-center p-4">
       <div className="flex w-full max-w-sm flex-col gap-6">
         <div className="flex items-center gap-3 font-semibold">
-          <span aria-hidden className="size-9 rounded-sm bg-muted-foreground/30" />
+          {/* Same mark as the app header (SNX-85). Decorative: the "SolNexus" text beside it names it. */}
+          <img src="/solnexus-mark.svg" alt="" className="h-9 w-auto" />
           SolNexus
         </div>
         <div className="flex flex-col gap-1">

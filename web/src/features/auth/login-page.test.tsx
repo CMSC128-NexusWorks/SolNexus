@@ -55,6 +55,15 @@ describe("login page", () => {
     expect(router.state.location.pathname).toBe("/");
   });
 
+  it("shows the SolNexus logo above the form, as decoration the brand name already names", async () => {
+    await renderLogin();
+
+    const logo = screen.getByText("SolNexus").querySelector("img");
+    expect(logo).toHaveAttribute("src", "/solnexus-mark.svg");
+    // An empty alt keeps screen readers from reading "SolNexus" twice.
+    expect(logo).toHaveAttribute("alt", "");
+  });
+
   it("returns staff to the page they originally asked for, query and hash included", async () => {
     const { router } = renderApp("/analytics?lead=clinic-0001#latest", { user: null });
     await screen.findByRole("heading", { name: "Sign in" });
