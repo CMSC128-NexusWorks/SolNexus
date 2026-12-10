@@ -28,14 +28,14 @@ export function AppShell() {
   return (
     <div className="flex min-h-svh flex-col">
       <header className="border-b border-header-border bg-header text-white">
-        {/* Wraps on narrow screens: with Leads and Analytics links the nav no longer fits a phone-width row. */}
-        <div className="mx-auto flex min-h-16 w-full flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:grid md:h-16 md:grid-cols-[auto_1fr_auto] md:py-0 lg:px-10">
-          <Link to="/" className="flex items-center gap-3 font-semibold text-white">
-            {/* The logo is decorative: the "SolNexus" text beside it already names the link. */}
-            <img src="/solnexus-mark.svg" alt="" className="h-6 w-auto" />
-            SolNexus
-          </Link>
-          <div className="md:justify-self-center">
+        {/* Brand and sync status on the left, navigation and account on the right; wraps on narrow screens. */}
+        <div className="mx-auto flex min-h-16 w-full flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-6 md:flex-nowrap md:py-0 lg:px-10">
+          <div className="flex items-center gap-3">
+            <Link to="/" className="flex items-center gap-3 font-semibold text-white">
+              {/* The logo is decorative: the "SolNexus" text beside it already names the link. */}
+              <img src="/solnexus-mark.svg" alt="" className="h-6 w-auto" />
+              SolNexus
+            </Link>
             <SyncStatus />
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 md:flex-nowrap">
