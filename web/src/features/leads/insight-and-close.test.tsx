@@ -45,6 +45,19 @@ describe("AI insight on leads (FR-13)", () => {
 
     expect(await within(all).findByText("High urgency (AI)")).toBeInTheDocument();
   });
+
+  // SNX-90: in Suggested follow-ups the pill sat in the clinic cell, inline beside "Clinic name unknown". It belongs in
+  // the second column (Suggestion here, Status elsewhere), the same place in every table.
+  it("puts the urgency pill in the Suggestion column", async () => {
+    renderApp("/");
+    const suggested = await screen.findByRole("region", { name: "Suggested follow-ups" });
+    const pill = await within(suggested).findByText("Medium urgency (AI)");
+    const row = pill.closest("tr") as HTMLElement;
+    const cells = within(row).getAllByRole("cell");
+
+    expect(cells[1]).toContainElement(pill);
+    expect(cells[0]).not.toContainElement(pill);
+  });
 });
 
 describe("closing a clinic records an outcome (D3)", () => {

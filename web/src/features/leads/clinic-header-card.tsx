@@ -11,7 +11,7 @@ import { SUGGESTED_ACTIONS } from "./follow-up";
 import { RowEditor } from "./row-editor";
 import { UrgencyBadge } from "./insight";
 import { ReopenLead } from "./reopen-lead";
-import { statusLabel } from "./status-label";
+import { StatusPill } from "./status-pill";
 
 /** Keep a clinic's identity and operational context together without presenting a one-row data table. */
 export function ClinicHeaderCard({ lead }: { lead: LeadRow }) {
@@ -68,7 +68,7 @@ export function ClinicHeaderCard({ lead }: { lead: LeadRow }) {
               Status
             </dt>
             <dd className="break-words">
-              {statusLabel(lead)}
+              <StatusPill row={lead} />
               {lead.suggested_action && (
                 <div className="text-sm text-muted-foreground">
                   Suggested: {SUGGESTED_ACTIONS[lead.suggested_action].label}
