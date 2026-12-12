@@ -112,3 +112,12 @@ describe("LeadTableHeader (SNX-89)", () => {
     }
   });
 });
+
+describe("lead table cell alignment (SNX-89 review)", () => {
+  // shadcn's TableCell sets align-middle on every td, which beats align-top on the row; the shared cell class must
+  // put each cell's first line at the top so the columns' first lines line up across a tall row.
+  it("aligns every lead cell to the top of its row", () => {
+    inRow(<ClinicContactCell row={lead({})} />);
+    expect(screen.getByRole("cell").className).toContain("align-top");
+  });
+});
