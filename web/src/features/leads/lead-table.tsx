@@ -52,7 +52,10 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                       Suggested: {SUGGESTED_ACTIONS[row.suggested_action].label}
                     </div>
                   )}
-                  <UrgencyBadge insight={row.insight} />
+                  {/* Its own line under the status, in the same column in every table (SNX-90). */}
+                  <div className="mt-1">
+                    <UrgencyBadge insight={row.insight} />
+                  </div>
                 </TableCell>
                 <NextCell row={row} />
                 <LastContactCell row={row} />

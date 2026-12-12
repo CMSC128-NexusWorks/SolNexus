@@ -1,5 +1,4 @@
 import { Fragment, useState, type FormEvent } from "react";
-import { Mail, Phone, User } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,8 +12,7 @@ import { FieldSelect } from "./field-select";
 import { acceptChanges, acceptReason, SUGGESTED_ACTIONS, WAITING_ON_LABELS } from "./follow-up";
 import { useLeadUpdate, useRefreshLeads, useSuggestedLeads } from "./queries";
 import { UrgencyBadge } from "./insight";
-import { LeadLink } from "./lead-link";
-import { IconLine, LastContactCell, LeadTableHeader, NextCell } from "./lead-cells";
+import { ClinicContactCell, LastContactCell, LeadTableHeader, NextCell } from "./lead-cells";
 import { LEAD_CELL_CLASS } from "./lead-columns";
 
 /**
@@ -58,30 +56,12 @@ export function SuggestedFollowUps() {
                 return (
                   <Fragment key={row.lead_id}>
                     <TableRow className="border-t align-top hover:bg-muted/40">
+                      <ClinicContactCell row={row} />
                       <TableCell className={LEAD_CELL_CLASS}>
-                        <LeadLink
-                          className="font-medium underline underline-offset-4"
-                          leadId={row.lead_id}
-                        >
-                          {name}
-                        </LeadLink>
-                        {!row.clinic_name && row.proposed_clinic_name && (
-                          <div className="text-muted-foreground">Proposed · from booking form</div>
-                        )}
-                        <div className="mt-1 grid gap-0.5">
-                          <IconLine icon={User} missing="No contact person">
-                            {row.contact_person}
-                          </IconLine>
-                          <IconLine icon={Phone} missing="No phone">
-                            {row.contact_number}
-                          </IconLine>
-                          <IconLine icon={Mail} missing="No email">
-                            {row.email}
-                          </IconLine>
+                        {/* The urgency pill opens the second column, where Status sits in the other tables (SNX-90). */}
+                        <div className="mb-1">
+                          <UrgencyBadge insight={row.insight} />
                         </div>
-                        <UrgencyBadge insight={row.insight} />
-                      </TableCell>
-                      <TableCell className={LEAD_CELL_CLASS}>
                         <div className="font-medium">{SUGGESTED_ACTIONS[action].label}</div>
                         <div className="text-muted-foreground">{SUGGESTED_ACTIONS[action].why}</div>
                         <div className="mt-1 text-muted-foreground">
