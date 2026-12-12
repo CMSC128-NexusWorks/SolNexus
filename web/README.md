@@ -17,6 +17,8 @@ VITE_USE_MOCKS=true npm run dev
 
 In mock mode, **Mock scenario** selects loading, empty due, no search results (enter a search), API failure, expired session, failed/stale pipeline, and field validation. It remains accessible on sign-in for recovery and is absent with mocks disabled. Pipeline warnings use `/pipeline/status`; `published_at` belongs to Airflow's last successful swap. The UI exposes search and a single status filter, with no advanced date-filter control. A row's suggested interaction topic and operational next step have separate columns.
 
+**Lead tables (SNX-87).** Due today, Needs clinic name, Suggested follow-ups and All leads share one layout (`features/leads/lead-cells.tsx`, widths in `lead-columns.ts`): five grouped columns (Clinic / contact · Status or Suggestion · Next · Last contact · Actions) that fit down to 768px without sideways scrolling. Inside a grouped cell every line except the clinic name has a muted icon (person, phone, email; follow-up date, next step, next meeting), and every line always shows, so a gap reads "No email" or "No phone" instead of disappearing. Status is a coloured pill with an icon and its words (`status-pill.tsx`), so colour is never the only signal; the AI urgency pill sits on its own line in the second column of every table. Design: [dashboard HCI fixes](../docs/superpowers/specs/2026-12-13-dashboard-hci-design.md).
+
 **Meetings, booking inquiries and suggested follow-ups (SNX-75).**
 
 - Lead rows show **Next meeting**, and the suggested follow-up under the status.
