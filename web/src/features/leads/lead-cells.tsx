@@ -58,9 +58,12 @@ export function IconLine({
 }) {
   const empty = children === null || children === undefined || children === "";
   return (
-    <div data-line className={`flex items-start gap-1.5 ${className ?? ""}`}>
+    // min-w-0 and wrap-anywhere let a long unbroken value (an email, a phone without spaces) wrap inside a narrow
+    // column: break-words alone does not lower a flex or grid item's minimum width, so the value would overflow the
+    // cell at tablet width (768px).
+    <div data-line className={`flex min-w-0 items-start gap-1.5 ${className ?? ""}`}>
       <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0">
+      <span className="min-w-0 wrap-anywhere">
         {empty ? <span className="text-muted-foreground italic">{missing}</span> : children}
       </span>
     </div>
