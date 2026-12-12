@@ -121,3 +121,17 @@ describe("lead table cell alignment (SNX-89 review)", () => {
     expect(screen.getByRole("cell").className).toContain("align-top");
   });
 });
+
+describe("IconLine wrapping (SNX-89 render check)", () => {
+  // At 768px a long email inside a flex/grid line kept its full width and pushed 44px past the cell: break-words
+  // does not lower a flex or grid item's minimum width, overflow-wrap:anywhere does. jsdom has no layout, so this
+  // pins the utility; the browser check at 768px is the behavioural proof.
+  it("lets a long unbroken value wrap inside a narrow column", () => {
+    inRow(
+      <ClinicContactCell row={lead({ email: "a-very-long-synthetic-address@example.test" })} />,
+    );
+    const value = screen.getByText("a-very-long-synthetic-address@example.test");
+    expect(value.className).toContain("wrap-anywhere");
+    expect(value.closest("[data-line]")?.className).toContain("min-w-0");
+  });
+});
