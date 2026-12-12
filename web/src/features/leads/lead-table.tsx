@@ -17,7 +17,7 @@ import { UrgencyBadge } from "./insight";
 import { AlertCircle, Mail, Pencil, RotateCcw } from "lucide-react";
 import { ReopenLead } from "./reopen-lead";
 import { LeadLink } from "./lead-link";
-import { statusLabel } from "./status-label";
+import { StatusPill } from "./status-pill";
 
 /**
  * Links and buttons stay separate so keyboard navigation and editing never trigger each other.
@@ -82,7 +82,7 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                   {row.pending_projection && <small>Staff changes pending sync</small>}
                 </TableCell>
                 <TableCell className="p-3 break-words whitespace-normal">
-                  {statusLabel(row)}
+                  <StatusPill row={row} />
                   {row.latest_topic && (
                     <div className="mt-1 text-muted-foreground" aria-label="Suggested topic">
                       {row.latest_topic}
