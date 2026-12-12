@@ -6,5 +6,8 @@
 /** One width per column, in column order. The second column is Status, or Suggestion in Suggested follow-ups. */
 export const LEAD_COLUMN_WIDTHS = ["w-[22%]", "w-[22%]", "w-[22%]", "w-[16%]", "w-[18%]"] as const;
 
-/** Every lead cell wraps its text inside the column instead of widening the table. */
-export const LEAD_CELL_CLASS = "px-3 py-4 break-words whitespace-normal";
+/**
+ * Every lead cell wraps its text inside the column instead of widening the table, and starts at the top of the row:
+ * shadcn's TableCell sets align-middle on each td, which would float a one-line cell in the middle of a tall row.
+ */
+export const LEAD_CELL_CLASS = "px-3 py-4 align-top break-words whitespace-normal";
