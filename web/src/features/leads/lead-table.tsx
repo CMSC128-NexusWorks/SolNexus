@@ -42,6 +42,12 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                 <ClinicContactCell row={row} />
                 <TableCell className={LEAD_CELL_CLASS}>
                   <StatusPill row={row} />
+                  {/* Directly under the status, the same place it opens column 2 in every table (SNX-90). */}
+                  {row.insight?.urgency && (
+                    <div className="mt-1">
+                      <UrgencyBadge insight={row.insight} />
+                    </div>
+                  )}
                   {row.latest_topic && (
                     <div className="mt-1 text-muted-foreground" aria-label="Suggested topic">
                       {row.latest_topic}
@@ -52,10 +58,6 @@ export function LeadTable({ rows, empty }: { rows: LeadRow[]; empty: string }) {
                       Suggested: {SUGGESTED_ACTIONS[row.suggested_action].label}
                     </div>
                   )}
-                  {/* Its own line under the status, in the same column in every table (SNX-90). */}
-                  <div className="mt-1">
-                    <UrgencyBadge insight={row.insight} />
-                  </div>
                 </TableCell>
                 <NextCell row={row} />
                 <LastContactCell row={row} />
