@@ -129,11 +129,12 @@ describe("SNX-75 meetings, booking inquiries and suggested follow-ups", () => {
     await userEvent.click(within(form).getByRole("checkbox"));
     await userEvent.click(within(form).getByRole("button", { name: "Confirm clinic" }));
 
-    // The dialog switches to the confirmed clinic, which keeps the inquiry's meetings.
+    // The dialog switches to the confirmed clinic, which keeps the inquiry's meetings. Confirming refetches every
+    // dashboard table behind the dialog before the switch, the slowest step in the suite, so it gets the most time.
     const confirmed = await screen.findByRole(
       "dialog",
       { name: "Brightside Clinic" },
-      { timeout: 5000 },
+      { timeout: 10_000 },
     );
     const meetings = await within(confirmed).findByRole("region", { name: "Meetings" });
     expect(await within(meetings).findByText("Scheduled")).toBeInTheDocument();

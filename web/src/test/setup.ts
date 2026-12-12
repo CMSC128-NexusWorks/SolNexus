@@ -1,9 +1,14 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll } from "vitest";
 
 import { server } from "@/mocks/server";
 import { resetMockImport, resetMockLeads } from "@/mocks/handlers";
+
+// findBy*/waitFor poll the whole document. Since SNX-89 every lead row draws icon-labelled lines and placeholders,
+// so the dashboard behind a dialog has about twice the elements and each role query takes 2-3x longer in jsdom.
+// The 1s default then runs out when the suite runs files in parallel; a real hang still fails, just after 5s.
+configure({ asyncUtilTimeout: 5000 });
 
 // jsdom has no matchMedia; sonner and responsive components call it.
 Object.defineProperty(window, "matchMedia", {
