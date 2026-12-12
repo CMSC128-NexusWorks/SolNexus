@@ -1,20 +1,12 @@
 import { Fragment, useState, type FormEvent } from "react";
-import { Mail } from "lucide-react";
+import { Mail, Phone, User } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { ApiError } from "@/lib/api/client";
 import type { RowChanges } from "@/lib/api/leads";
 import { STATUS_LABELS, type LeadRow, type StatusCode } from "@/lib/api/types";
-import { formatDateTime } from "@/lib/format";
 
 import { DataState } from "./data-state";
 import { FieldSelect } from "./field-select";
@@ -22,6 +14,8 @@ import { acceptChanges, acceptReason, SUGGESTED_ACTIONS, WAITING_ON_LABELS } fro
 import { useLeadUpdate, useRefreshLeads, useSuggestedLeads } from "./queries";
 import { UrgencyBadge } from "./insight";
 import { LeadLink } from "./lead-link";
+import { IconLine, LastContactCell, LeadTableHeader, NextCell } from "./lead-cells";
+import { LEAD_CELL_CLASS } from "./lead-columns";
 
 /**
  * Suggested follow-ups (SNX-75, docs/contracts/lead-follow-up-v1.md): leads whose evidence suggests an action, beside
@@ -53,23 +47,9 @@ export function SuggestedFollowUps() {
       )}
       {data.data && !data.error && rows.length > 0 && (
         <div className="rounded-md border">
-          {/* Five grouped columns keep the suggestion evidence readable at laptop widths. */}
+          {/* Same five columns and widths as the other lead tables (lead-cells.tsx), with Suggestion second. */}
           <Table className="w-full table-fixed text-left text-sm">
-            <TableHeader className="bg-muted">
-              <TableRow>
-                {[
-                  ["Clinic / contact", "w-[22%]"],
-                  ["Suggestion", "w-[24%]"],
-                  ["Next", "w-[21%]"],
-                  ["Last contact", "w-[15%]"],
-                  ["Actions", "w-[18%]"],
-                ].map(([h, width]) => (
-                  <TableHead scope="col" key={h} className={`p-3 ${width}`}>
-                    {h}
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
+            <LeadTableHeader second="Suggestion" />
             <TableBody>
               {rows.map((row) => {
                 const action = row.suggested_action;
@@ -77,8 +57,8 @@ export function SuggestedFollowUps() {
                 const name = row.clinic_name ?? row.proposed_clinic_name ?? "Clinic name unknown";
                 return (
                   <Fragment key={row.lead_id}>
-                    <TableRow className="border-t align-top">
-                      <TableCell className="p-3 break-words whitespace-normal">
+                    <TableRow className="border-t align-top hover:bg-muted/40">
+                      <TableCell className={LEAD_CELL_CLASS}>
                         <LeadLink
                           className="font-medium underline underline-offset-4"
                           leadId={row.lead_id}
@@ -88,45 +68,29 @@ export function SuggestedFollowUps() {
                         {!row.clinic_name && row.proposed_clinic_name && (
                           <div className="text-muted-foreground">Proposed · from booking form</div>
                         )}
-                        {row.contact_person && <div>{row.contact_person}</div>}
+                        <div className="mt-1 grid gap-0.5">
+                          <IconLine icon={User} missing="No contact person">
+                            {row.contact_person}
+                          </IconLine>
+                          <IconLine icon={Phone} missing="No phone">
+                            {row.contact_number}
+                          </IconLine>
+                          <IconLine icon={Mail} missing="No email">
+                            {row.email}
+                          </IconLine>
+                        </div>
                         <UrgencyBadge insight={row.insight} />
                       </TableCell>
-                      <TableCell className="p-3 break-words whitespace-normal">
+                      <TableCell className={LEAD_CELL_CLASS}>
                         <div className="font-medium">{SUGGESTED_ACTIONS[action].label}</div>
                         <div className="text-muted-foreground">{SUGGESTED_ACTIONS[action].why}</div>
                         <div className="mt-1 text-muted-foreground">
                           {row.waiting_on ? WAITING_ON_LABELS[row.waiting_on] : "—"}
                         </div>
                       </TableCell>
-                      <TableCell className="p-3 break-words whitespace-normal">
-                        <div>{row.next_step ?? "No next step"}</div>
-                        <div className="mt-1 font-mono text-xs">
-                          Follow up on: {row.next_action_date ?? "Not scheduled"}
-                        </div>
-                        <div className="mt-1 text-muted-foreground">
-                          {row.next_meeting_at
-                            ? formatDateTime(row.next_meeting_at)
-                            : "No meeting booked"}
-                        </div>
-                      </TableCell>
-                      <TableCell className="p-3 break-words whitespace-normal">
-                        {row.last_contact_at
-                          ? new Date(row.last_contact_at).toLocaleString("en-PH", {
-                              timeZone: "Asia/Manila",
-                            })
-                          : "No dated contact"}
-                        <div className="mt-1 text-muted-foreground">
-                          {row.channels?.length
-                            ? row.channels.map((channel) => (
-                                <span key={channel} className="mr-2 inline-flex items-center gap-1">
-                                  <Mail aria-hidden="true" className="size-3.5" />
-                                  {channel}
-                                </span>
-                              ))
-                            : "No channel recorded"}
-                        </div>
-                      </TableCell>
-                      <TableCell className="p-3 break-words whitespace-normal">
+                      <NextCell row={row} />
+                      <LastContactCell row={row} />
+                      <TableCell className={LEAD_CELL_CLASS}>
                         <Button
                           variant="outline"
                           // Wraps at tablet width so the Actions column keeps the table on screen (SNX-45).
